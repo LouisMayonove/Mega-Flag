@@ -31,19 +31,11 @@
       <button class="btn icon" id="tie-next" type="button" aria-label="next layout">›</button>
     </span>
     <button class="btn" id="fill" type="button">Fill the gaps</button>
-    <button class="btn" id="edit" type="button">Edit by hand</button>
-    <button class="btn" id="png" type="button">Download image</button>
+    <button class="btn" id="unpin" type="button" hidden>Unpin all</button>
+    <button class="btn" id="clear" type="button">Clear the grid</button>
+    <button class="btn download" id="png" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Download Mega-Flag</button>
   </div>
-
-  <div class="editbar" id="editbar" hidden>
-    <p>Click a cell to put a flag there or to remove one. Flags are listed by how well they match their neighbours, those reaching the threshold first.
-      <b>Continue the search</b> keeps every flag on the grid and adds as many as it can around them.</p>
-    <div class="actions">
-      <button class="btn primary" id="continue" type="button">Continue the search</button>
-      <button class="btn" id="empty" type="button">Empty the grid</button>
-      <button class="btn" id="done" type="button">Done</button>
-    </div>
-  </div>
+  <p class="hint" id="hint">Click a flag or an empty cell to change it. Flags you place are pinned (blue dot) and stay where they are when you make a new mega flag.</p>
 
   <div class="picker" id="picker" hidden role="dialog" aria-label="Choose a flag"></div>
 
@@ -120,7 +112,7 @@
     <li><b>Sides.</b> Each side is read as 40 colours just inside the border, at two depths.</li>
     <li><b>Matching.</b> Two touching sides get a score: how close their colours are, point by point, and whether their stripes line up (the corners count less). A plain side next to a side mixing its colour with one other scores like a gradient. Flags can touch where the score reaches the threshold; a side that nothing reaches it with takes its best match. Lightness counts less than hue, so light blue goes with blue and maroon with red.</li>
     <li><b>Search.</b> Starting from each flag in turn, the search adds flags next to the ones already placed, each matching <i>every</i> neighbour, best scores first, and keeps the biggest result (and, among equally big ones, the one whose joins score best). It skips any branch that cannot beat the best found so far. When it finishes before the time is up, no bigger mega flag exists.</li>
-    <li><b>By hand.</b> With <i>Edit by hand</i> you can place, swap or remove flags yourself; flags are offered best match first, and joins below the threshold are marked in orange. <i>Continue the search</i> then keeps every flag on the grid where it is and adds as many as it can around them.</li>
+    <li><b>By hand.</b> Click any cell of the mega flag to place, replace or remove a flag, or to pin the one there; flags are offered best match first, and joins below the threshold are marked in orange. Pinned flags stay where they are when you make a new mega flag: the search fills the rest around them.</li>
     <li><b>Filling the gaps.</b> Gaps are filled first with flags already in the mega flag, where one fits, then with made-up flags: stripes, crosses, triangles or blocks drawn to match their neighbours.</li>
   </ol>
   <p class="muted small">Flag images: flagcdn.com (lipis/flag-icons) and Wikimedia Commons.</p>

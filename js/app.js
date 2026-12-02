@@ -270,9 +270,24 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 
 /* ------------------------------------------------------------------ making a mega flag */
 let run = null;          // the current or last search
+// show.base: the grid on the page (before gaps are filled); show.hand: the pinned cells ("x,y"),
+// whose flags stay where they are when a new mega flag is made
 const show = { grid: null, base: null, filled: null, cv: null, tw: 0, hand: new Set() };
-// editing by hand: show.base is the grid being edited, show.hand the cells ("x,y") placed by hand
-const edit = { on: false };
+/** the pinned flags still on the grid and in the flag set: [[x, y, code], ...] */
+function pinned() {
+  const out = [], set = new Set(setCodes());
+  for (const key of show.hand) {
+    const [x, y] = key.split(",").map(Number), c = show.base && show.base[y] && show.base[y][x];
+    if (c && set.has(c)) out.push([x, y, c]);
+  }
+  return out;
+}
+/** the big button says what it will do */
+function updateGo() {
+  const n = pinned().length;
+  $("#go").textContent = n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
+  $("#unpin").hidden = !show.hand.size;
+}
 
 function searchConfig() {
   const cfg = {
@@ -294,14 +309,15 @@ function searchConfig() {
 }
 function setStatus(html) { $("#status").innerHTML = html; }
 
-async function make(timeOverride, fixed) {
+async function make(timeOverride) {
   if (run && run.pool) run.pool.stop();
   const cfg = searchConfig();
+  // pinned flags stay where they are; the search fills the grid around them
+  const fixed = pinned().length ? pinned() : null;
   if (fixed) {
-    // continue from a grid edited by hand: keep its flags where they are, with the flag set and
-    // threshold they were placed with
-    Object.assign(cfg, { mode: "rect", max_rows: show.base.length, max_cols: show.base[0].length, fixed,
-                         flag_set: run.cfg.flag_set, threshold: run.cfg.threshold, scores: run.cfg.scores });
+    const rows = opt.nolimit ? show.base.length : opt.rows, cols = opt.nolimit ? show.base[0].length : opt.cols;
+    Object.assign(cfg, { mode: "rect", max_rows: rows, max_cols: cols, fixed });
+    show.hand = new Set(fixed.map(([x, y]) => x + "," + y));
   } else show.hand = new Set();
   const adj = adjacency(cfg.flag_set, cfg.threshold);
   const probe = new core.MegaFlagSearch(cfg, adj);
@@ -312,7 +328,7 @@ async function make(timeOverride, fixed) {
   // the time is shared by the start flags; each gets its turn on one of the workers
   cfg.time_limit = Math.max(0.05, budget * workers / starts.length);
   const me = run = { cfg, starts, results: new Array(starts.length), ties: [], tie: 0, best: null, done: 0, t0: performance.now(), budget, fixed: fixed ? fixed.length : 0 };
-  leaveEdit();
+  closePicker();
   show.filled = null;
   $("#go").hidden = true; $("#stop").hidden = false;
   $("#actions").hidden = true;
@@ -340,6 +356,7 @@ async function make(timeOverride, fixed) {
   me.pool = null;
   $("#go").hidden = false; $("#stop").hidden = true;
   $("#progress").hidden = true;
+  updateGo();
   if (ok === null) return;
   finishRun(me, ok);
 }
@@ -411,24 +428,29 @@ function showTie() {
   $("#tie-label").textContent = `layout ${me.tie + 1} of ${n}${n >= 24 ? "+" : ""}`;
   $("#fill").textContent = "Fill the gaps";
   $("#fill").hidden = !show.grid.flat().some(c => !c);
+  updateGo();
   describe();
 }
 function describe() {
   const me = run, g = show.base, rows = g.length, cols = g[0].length;
-  if (edit.on || me.edited) {
-    const n = g.flat().filter(Boolean).length;
-    setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b>, ${rows} × ${cols}, ${edit.on ? "being arranged by hand" : "arranged by hand"}.` +
-      (show.hand.size && !show.filled ? ` <span class="muted">Flags you placed have a blue dot.</span>` : "") + fillText());
+  if (me.edited) {
+    const n = g.flat().filter(Boolean).length, p = pinned().length;
+    if (!n) { setStatus(`An empty ${rows} × ${cols} grid. Click a cell to place a flag, or make a mega flag.`); return; }
+    const joins = core.joinScores(placementsOf(g), runScoreOf).map(j => j[3]);
+    const nRough = joins.filter(v => v < opt.threshold / 100).length;
+    setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b>, ${rows} × ${cols}, changed by hand.` +
+      (p ? ` ${p} pinned (blue dot${p > 1 ? "s" : ""}): ${p > 1 ? "they stay" : "it stays"} when you make a new mega flag.` : "") +
+      (nRough ? ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${opt.threshold}% threshold (orange marks).</span>` : "") + fillText());
     return;
   }
   const full = me.score === rows * cols;
   const time = me.budget >= 60 ? `${me.budget / 60} minute${me.budget > 60 ? "s" : ""}` : `${me.budget} seconds`;
   const joins = core.joinScores(me.ties[me.tie], runScoreOf).map(j => j[3]);
   const nRough = joins.filter(v => v < me.cfg.threshold / 100).length;
-  let text = `<b>${me.score} flags</b>, ${rows} × ${cols}${me.fixed ? `, keeping the ${me.fixed} flag${me.fixed > 1 ? "s" : ""} that were on the grid` : ""}. `;
+  let text = `<b>${me.score} flags</b>, ${rows} × ${cols}${me.fixed ? `, around your ${me.fixed} pinned flag${me.fixed > 1 ? "s" : ""}` : ""}. `;
   if (me.stopped) text += "You stopped the search: a bigger one may exist.";
   else if (me.complete) text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.")
-    : me.fixed ? `This is the most flags possible around the ${me.fixed} you kept.` : "This is the biggest mega flag possible with these settings.";
+    : me.fixed ? `This is the most flags possible around your pinned flags.` : "This is the biggest mega flag possible with these settings.";
   else text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.") : `The biggest found in ${time}. Search longer to try for a bigger one.`;
   if (me.ties.length > 1) text += ` There are other layouts with as many flags: use ‹ ›.`;
   if (joins.length) text += ` Its joins score ${Math.round(joins.reduce((t, v) => t + v, 0) / joins.length * 100)}% on average, the weakest ${Math.round(Math.min(...joins) * 100)}%.`;
@@ -476,17 +498,17 @@ async function drawStage(grid, filled) {
       ctx.fillStyle = "#1f6fd1"; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = "#fff"; ctx.stroke();
     }
   }
-  if (edit.on) {
-    // faint cell lines, so that empty cells can be found
+  if (!filled) {
+    // a faint outline on empty cells, so that they can be found and clicked
     const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3);
-    ctx.strokeStyle = "rgba(20,33,61,.18)"; ctx.lineWidth = 1;
-    for (let x = 1; x < cols; x++) { ctx.beginPath(); ctx.moveTo(x * tw + .5, 0); ctx.lineTo(x * tw + .5, rows * th); ctx.stroke(); }
-    for (let y = 1; y < rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + .5); ctx.lineTo(cols * tw, y * th + .5); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(20,33,61,.22)"; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+    grid.forEach((row, y) => row.forEach((c, x) => { if (!c) ctx.strokeRect(x * tw + 3.5, y * th + 3.5, tw - 7, th - 7); }));
+    ctx.setLineDash([]);
   }
   hideTip();
   // joins below the threshold: a short dashed orange mark across the border (not in the downloaded image)
   if (run && run.cfg) {
-    const t = run.cfg.threshold / 100;
+    const t = (run.edited ? opt.threshold : run.cfg.threshold) / 100;
     const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3), len = th * 0.5, lw = Math.max(2, tw / 40);
     ctx.lineWidth = lw; ctx.setLineDash([lw * 1.6, lw * 1.2]);
     grid.forEach((row, y) => row.forEach((c, x) => {
@@ -503,9 +525,8 @@ async function drawStage(grid, filled) {
     }));
     ctx.setLineDash([]);
   }
-  stage.classList.toggle("editing", edit.on);
   cv.addEventListener("click", ev => {
-    if (!edit.on) return;
+    if (run && run.pool) return;           // not while searching
     const r = cv.getBoundingClientRect();
     openPicker(Math.floor((ev.clientX - r.left) / r.width * cols), Math.floor((ev.clientY - r.top) / r.height * rows), ev);
   });
@@ -513,13 +534,13 @@ async function drawStage(grid, filled) {
     const r = cv.getBoundingClientRect();
     const x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
     const c = grid[y] && grid[y][x];
-    if (!c) { showTip(edit.on ? "click to put a flag here" : '<span class="tt-muted">gap</span>', ev); return; }
+    if (!c) { showTip('<span class="tt-muted">empty: click to place a flag</span>', ev); return; }
     if (Fictional.isFake(c)) {
       const f = Fictional.get(c);
       showTip(`<b>Made-up flag</b><br>${esc(f.kind)}<br><span class="tt-muted">${f.exact ? "matches all its neighbours" : "its edges roughly match its neighbours"}</span>`, ev);
     } else if (filled && filled.reusedAt.has(y + "," + x)) {
       showTip(`<b>${esc(name(c))}</b><br><span class="tt-muted">${filled.inSearch.has(c) ? "used again to fill a gap" : "fills a gap; the search did not use it"}</span>`, ev);
-    } else showTip(`<b>${esc(name(c))}</b>`, ev);
+    } else showTip(`<b>${esc(name(c))}</b><br><span class="tt-muted">${show.hand.has(x + "," + y) ? "pinned · " : ""}click to change or pin</span>`, ev);
   });
   cv.addEventListener("mouseleave", hideTip);
 }
@@ -552,41 +573,46 @@ async function downloadPng() {
   cv.toBlob(b => download(`mega-flag-${run.score}-flags${show.filled ? "-filled" : ""}.png`, b));
 }
 
-/* ------------------------------------------------------------------ editing by hand */
-function enterEdit() {
-  edit.on = true;
+/* ------------------------------------------------------------------ changing the grid by hand */
+/** the grid has been changed by hand: it is no longer one of the search's layouts */
+function edited() {
+  run.edited = true;
   show.filled = null;
-  show.base = show.base.map(r => r.slice());
-  $("#actions").hidden = true; $("#editbar").hidden = false;
+  $("#ties").hidden = true;
+  $("#fill").textContent = "Fill the gaps"; $("#fill").hidden = !show.base.flat().some(c => !c);
   drawStage(show.base, null);
+  updateGo();
   describe();
 }
-function leaveEdit(keep) {
-  closePicker();
-  if (!edit.on) return;
-  edit.on = false;
-  $("#editbar").hidden = true;
-  if (keep) {
-    run.edited = true;
-    $("#actions").hidden = false; $("#ties").hidden = true;
-    $("#fill").textContent = "Fill the gaps"; $("#fill").hidden = !show.base.flat().some(c => !c);
-    drawStage(show.base, null);
-    describe();
-  }
+/** [[x, y, code], ...] of a grid */
+const placementsOf = g => g.flatMap((row, y) => row.flatMap((c, x) => c && !Fictional.isFake(c) ? [[x, y, c]] : []));
+function clearGrid() {
+  if (run && run.pool) return;
+  const rows = opt.nolimit ? show.base.length : opt.rows, cols = opt.nolimit ? show.base[0].length : opt.cols;
+  show.base = Array.from({ length: rows }, () => new Array(cols).fill(null));
+  show.hand = new Set();
+  closePicker(); edited();
 }
-/** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
+/** the size setting changed: a grid changed by hand takes the new size (flags beyond it go) */
+function resizeGrid() {
+  if (!run || !run.edited || run.pool || opt.nolimit || !show.base) return;
+  const g = show.base;
+  show.base = Array.from({ length: opt.rows }, (_, y) => Array.from({ length: opt.cols }, (_, x) => (g[y] && g[y][x]) || null));
+  show.hand = new Set([...show.hand].filter(k => { const [x, y] = k.split(",").map(Number); return x < opt.cols && y < opt.rows; }));
+  edited();
+}
 /** Every flag that could go at (x, y), best first: { c, min, avg, fits }. min and avg are its
  *  weakest and average join with the neighbours already there; it fits when every neighbour is
  *  one it may touch. Flags used elsewhere on the grid are left out; the one in the cell stays. */
 function candidatesAt(x, y) {
-  const g = show.base, adj = adjacency(run.cfg.flag_set, run.cfg.threshold), cur = g[y][x];
+  const g = show.base, adj = adjacency(), cur = g[y][x];
   const used = new Set(g.flat().filter(c => c && c !== cur));
   const nbs = [];
   for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
     const n = g[y + dy] && g[y + dy][x + dx];
     if (n && !Fictional.isFake(n)) nbs.push([s, n]);
   }
-  return DB.sets[run.cfg.flag_set].filter(c => !used.has(c) && adj[c]).map(c => {
+  return setCodes().filter(c => !used.has(c) && adj[c]).map(c => {
     const sc = nbs.map(([s, n]) => scoreOf(c, s, n));
     return { c, min: sc.length ? Math.min(...sc) : 1, avg: sc.length ? sc.reduce((t, v) => t + v, 0) / sc.length : 1,
              fits: nbs.every(([s, n]) => adj[c][s].includes(n)), scored: sc.length > 0 };
@@ -599,10 +625,16 @@ function openPicker(x, y, ev) {
   const box = $("#picker");
   const list = h("div", { class: "picker-list" });
   const cands = candidatesAt(x, y), nFit = cands.filter(k => k.fits).length;
+  const key = x + "," + y, isPinned = show.hand.has(key);
+  // a flag placed by hand is pinned
   const put = c => {
     g[y][x] = c;
-    if (c) show.hand.add(x + "," + y); else show.hand.delete(x + "," + y);
-    closePicker(); drawStage(g, null); describe();
+    if (c) show.hand.add(key); else show.hand.delete(key);
+    closePicker(); edited();
+  };
+  const togglePin = () => {
+    if (isPinned) show.hand.delete(key); else show.hand.add(key);
+    closePicker(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe();
   };
   const button = k => h("button", { type: "button", class: (k.fits ? "" : "nofit ") + (k.c === cur ? "current" : ""),
     title: name(k.c) + (k.scored ? `: weakest join ${Math.round(k.min * 100)}%, average ${Math.round(k.avg * 100)}%` : "") +
@@ -621,6 +653,8 @@ function openPicker(x, y, ev) {
   box.replaceChildren(
     h("div", { class: "picker-head" },
       h("b", null, cur ? name(cur) : `Row ${y + 1}, column ${x + 1}`),
+      cur ? h("button", { class: "btn small pin", type: "button", title: isPinned ? "let the next search move or replace it" : "keep it here when you make a new mega flag",
+        onclick: togglePin }, isPinned ? "Unpin" : "Pin here") : null,
       cur ? h("button", { class: "btn small", type: "button", onclick: () => put(null) }, "Remove") : null,
       h("button", { class: "btn small", type: "button", "aria-label": "close", onclick: closePicker }, "✕")),
     filter, list);
@@ -632,12 +666,6 @@ function openPicker(x, y, ev) {
   if (matchMedia("(hover: hover)").matches) filter.focus();
 }
 function closePicker() { $("#picker").hidden = true; }
-function continueSearch() {
-  const fixed = [];
-  show.base.forEach((row, y) => row.forEach((c, x) => { if (c) fixed.push([x, y, c]); }));
-  if (!fixed.length) { show.hand = new Set(); make(); return; }
-  make(null, fixed);
-}
 
 /* ------------------------------------------------------------------ watching the search */
 const watch = { snap: null, view: null };
@@ -838,8 +866,8 @@ function init() {
     e.addEventListener("change", read);
   };
   bind("#set", "set", v => v, () => { fillStarts(); renderGrid(); if (selected && !setCodes().includes(selected)) { selected = null; $("#detail").hidden = true; } else if (selected) selectFlag(selected); });
-  bind("#rows", "rows", v => Math.max(2, Math.min(30, +v || 5)));
-  bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)));
+  bind("#rows", "rows", v => Math.max(2, Math.min(30, +v || 5)), resizeGrid);
+  bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)), resizeGrid);
   bind("#time", "time", Number);
   bind("#threshold", "threshold", Number, () => { showThresholdPreview(); if (selected) selectFlag(selected); });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
@@ -853,15 +881,8 @@ function init() {
   $("#stop").addEventListener("click", () => run && run.pool && run.pool.stop());
   $("#watch-on").addEventListener("change", e => { opt.watch = e.target.value !== "off"; opt.slow = opt.watch ? +e.target.value : 0; });
   $("#fill").addEventListener("click", fillGaps);
-  $("#edit").addEventListener("click", enterEdit);
-  $("#done").addEventListener("click", () => leaveEdit(true));
-  $("#continue").addEventListener("click", continueSearch);
-  $("#empty").addEventListener("click", () => {
-    const rows = opt.nolimit ? show.base.length : opt.rows, cols = opt.nolimit ? show.base[0].length : opt.cols;
-    show.base = Array.from({ length: rows }, () => new Array(cols).fill(null));
-    show.hand = new Set();
-    closePicker(); drawStage(show.base, null); describe();
-  });
+  $("#clear").addEventListener("click", clearGrid);
+  $("#unpin").addEventListener("click", () => { show.hand = new Set(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") closePicker(); });
   document.addEventListener("mousedown", e => {
     const p = $("#picker");
