@@ -44,6 +44,7 @@ function MegaFlagCore() {
     minPartial: 1 / 3,    // a partly transparent edge must be solid on this much
     gridH: 24, gridW: 36,
     tolerance: 0.05,      // BOUNDARY_TOLERANCE of adjacency.py
+    cornerWedges: 1,      // web only (Python: 0): drop runs that are wedges converging on a corner
   };
 
   function fold(name, level) {
@@ -183,8 +184,46 @@ function MegaFlagCore() {
   }
 
   /** cls: classified pixels of the fitted w x h canvas (see classifyPixels). */
+  /**
+   * Drop corner wedges. `deep` are an edge's runs read at the usual inset, `shallow` the same
+   * edge read at half that inset. A run within `zone` of either end of the edge that is less
+   * than 3/4 as long in the shallow reading (or gone) narrows towards the border: it is a
+   * wedge converging on the corner (the rays of the Seychelles flag), nearly absent on the
+   * border itself, and is merged into the run next to it. A real stripe along the
+   * neighbouring side keeps its length and stays.
+   */
+  function dropCornerWedges(deep, shallow, zone = 0.15) {
+    if (!deep || !shallow || deep.length < 2) return deep;
+    const runs = deep.map(r => r.slice());
+    const shallowLen = (c, a, b) => {           // length of colour c in the shallow edge around [a, b]
+      let len = 0;
+      for (const [sc, sa, sb] of shallow) if (sc === c) len += Math.max(0, Math.min(sb, b + 0.05) - Math.max(sa, a - 0.05));
+      return len;
+    };
+    const wedge = ([c, a, b]) => shallowLen(c, a, b) < 0.75 * (b - a);
+    // runs are checked with their original extent; dropping one extends its neighbour
+    let end = runs.length;
+    while (end > 1 && 1 - deep[end - 1][1] <= zone && wedge(deep[end - 1])) end--;
+    let start = 0;
+    while (start < end - 1 && deep[start][2] <= zone && wedge(deep[start])) start++;
+    if (start === 0 && end === runs.length) return deep;
+    const out = runs.slice(start, end);
+    out[0][1] = 0;
+    out[out.length - 1][2] = deep[deep.length - 1][2];
+    // neighbours of the same colour join
+    const merged = [];
+    for (const r of out) {
+      if (merged.length && merged[merged.length - 1][0] === r[0]) merged[merged.length - 1][2] = r[2];
+      else merged.push(r);
+    }
+    return merged;
+  }
+
   function extractFlag(cls, w, h, shaped, P) {
     const pts = edgeSamplePoints(w, h, shaped, P);
+    // the same edges at half the inset, to recognise corner wedges
+    const wedges = P.cornerWedges && !shaped;
+    const pts2 = wedges ? edgeSamplePoints(w, h, shaped, { ...P, edgeInset: P.edgeInset / 2 }) : null;
     const edges = {};
     for (const level of LEVELS) {
       const lut = foldLut(level);
@@ -192,6 +231,11 @@ function MegaFlagCore() {
       for (const side of ["top", "bottom", "left", "right"]) {
         const samples = pts[side].map(([x, y]) => lut[cls[y * w + x]]);
         edges[level][side] = finishEdge(toRuns(samples, P.minRun), P.minPartial);
+        if (wedges) {
+          // raw runs: the minimum-length cleanup would hide a vanishing wedge in its neighbour
+          const shallow = toRuns(pts2[side].map(([x, y]) => lut[cls[y * w + x]]), 0);
+          edges[level][side] = dropCornerWedges(edges[level][side], shallow);
+        }
       }
     }
     const counts = new Float64Array(NAMES.length);
@@ -787,7 +831,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

@@ -84,13 +84,27 @@ const state = {
   selected: "fr",
   tab: "search",
 };
-const fdata = c => (state.custom && state.custom[c]) || DB.flags[c];
+/* The reference edges with corner wedges dropped (see core.dropCornerWedges): data/shallow.js
+   holds every edge read again at half the inset by tools/shallow_edges.py. */
+const SHALLOW = window.MEGAFLAG_SHALLOW || {};
+const WEDGED = {};
+for (const [c, f] of Object.entries(DB.flags)) {
+  if (!SHALLOW[c]) { WEDGED[c] = f; continue; }
+  const edges = {};
+  for (const l of Object.keys(f.edges)) {
+    edges[l] = {};
+    for (const s of Object.keys(f.edges[l])) edges[l][s] = core.dropCornerWedges(f.edges[l][s], SHALLOW[c][l] && SHALLOW[c][l][s]);
+  }
+  WEDGED[c] = { ...f, edges };
+}
+const refData = c => (state.appliedParams.cornerWedges ? WEDGED : DB.flags)[c];
+const fdata = c => (state.custom && state.custom[c]) || refData(c);
 const edgesOf = (c, lvl) => fdata(c).edges[lvl];
 const setCodes = () => DB.sets[state.set];
 
 const adjCache = new Map();
 function adjKey(level) {
-  return [state.custom ? "c" + state.customId : "ref", level, state.tolerance, state.allowSelf].join("|");
+  return [state.custom ? "c" + state.customId : "ref" + (state.appliedParams.cornerWedges ? "w" : ""), level, state.tolerance, state.allowSelf].join("|");
 }
 function fullAdj(level = state.strictness) {
   const key = adjKey(level);
@@ -413,7 +427,7 @@ function updateSourceBadge() {
   b.classList.toggle("custom", !!state.custom);
   b.textContent = state.custom
     ? `Edges: re-extracted in browser (${state.customDiff} differ)`
-    : "Edges: reference database (Python)";
+    : "Edges: reference database (Python)" + (state.appliedParams.cornerWedges ? ", corner wedges dropped" : "");
   $("#c-revert").hidden = !state.custom;
 }
 function fixSelected() {
@@ -500,7 +514,8 @@ const PARAM_SPEC = [
   ["Edge reading", [
     ["edgeSamples", "samples per edge", 10, 400, 1], ["edgeInset", "inset from border", 0, 0.2, 0.005],
     ["shapedInset", "inset, shaped flags", 0, 0.2, 0.005], ["minRun", "shortest run kept", 0, 0.2, 0.005],
-    ["minPartial", "shortest partial edge", 0, 1, 0.01]]],
+    ["minPartial", "shortest partial edge", 0, 1, 0.01],
+    ["cornerWedges", "drop corner wedges (1 = on; Python: 0)", 0, 1, 1]]],
 ];
 let colourView = null;   // {code, data, cls, shaped, extraction}
 
@@ -522,6 +537,10 @@ function initColours() {
         state.params[key] = v;
         range.value = v; num.value = +(+v).toFixed(4);
         state.paramsVersion++;
+        // the reference database comes in both readings: no re-extraction needed
+        if (key === "cornerWedges" && !state.custom && differs(v, state.appliedParams.cornerWedges)) {
+          state.appliedParams.cornerWedges = v; tileCache.clear(); updateSourceBadge(); invalidate();
+        }
         updateParamUI();
         paramsChanged();
       };
@@ -555,7 +574,7 @@ function initColours() {
 }
 function revertToReference() {
   state.custom = null; state.customId++;
-  state.appliedParams = { ...DEFAULT_PARAMS };
+  state.appliedParams = { ...DEFAULT_PARAMS, cornerWedges: state.params.cornerWedges };
   $("#c-apply-msg").textContent = "Back to the reference database built by Python.";
   updateSourceBadge(); updateParamUI(); tileCache.clear(); invalidate();
 }
@@ -830,7 +849,7 @@ async function reextractAll() {
     const ex = core.extractFlag(core.classifyPixels(data.data, state.params), 600, 400, g.shaped, state.params);
     custom[c] = { ...DB.flags[c], ...ex, shaped: g.shaped };
     for (const l of LEVELS) for (const side of SIDES) {
-      if (JSON.stringify(ex.edges[l][side]) !== JSON.stringify(DB.flags[c].edges[l][side])) diff++;
+      if (JSON.stringify(ex.edges[l][side]) !== JSON.stringify(refData(c).edges[l][side])) diff++;
     }
     done++;
     if (done % 8 === 0) { bar.firstElementChild.style.width = (done / ALL_CODES.length * 100) + "%"; msg.textContent = `Re-extracting… ${done}/${ALL_CODES.length}`; await sleep(0); }

@@ -502,12 +502,17 @@ function MegaFlagFictional(core, PAL, hooks) {
     designs.forEach((d, i) => drawDesign(atlas, d, (i % per) * w, Math.floor(i / per) * h, w, h));
     const all = core.classifyPixels(atlas.getImageData(0, 0, W, H).data, params);
     const pts = core.edgeSamplePoints(w, h, false, params), lut = core.foldLut(level);
+    // read the way the flags' edges are read, corner wedges included
+    const pts2 = params.cornerWedges ? core.edgeSamplePoints(w, h, false, { ...params, edgeInset: params.edgeInset / 2 }) : null;
     return designs.map((d, i) => {
       const ox = (i % per) * w, oy = Math.floor(i / per) * h, cls = new Int8Array(w * h);
       for (let y = 0; y < h; y++) cls.set(all.subarray((oy + y) * W + ox, (oy + y) * W + ox + w), y * w);
       // the edges at one strictness level, as extractFlag reads them
       const edges = {};
-      for (const side of SIDES) edges[side] = core.finishEdge(core.toRuns(pts[side].map(([x, y]) => lut[cls[y * w + x]]), params.minRun), params.minPartial);
+      for (const side of SIDES) {
+        edges[side] = core.finishEdge(core.toRuns(pts[side].map(([x, y]) => lut[cls[y * w + x]]), params.minRun), params.minPartial);
+        if (pts2) edges[side] = core.dropCornerWedges(edges[side], core.toRuns(pts2[side].map(([x, y]) => lut[cls[y * w + x]]), 0));
+      }
       return { cls, edges };
     });
   }
@@ -607,9 +612,10 @@ function MegaFlagFictional(core, PAL, hooks) {
   /** If one half of an edge is a Union Jack (4+ runs with red, white and blue, all packed
    *  into that half), which half: "start" or "end"; otherwise null. */
   function ujHalf(runs) {
-    if (!runs || runs.length < 4) return null;
+    // with corner wedges dropped the white tip of the diagonal at the corner is gone: blue, red, blue
+    if (!runs || runs.length < 3) return null;
     const cs = new Set(runs.map(x => x[0]));
-    if (!cs.has("red") || !cs.has("white") || !cs.has("blue")) return null;
+    if (!cs.has("red") || !cs.has("blue") || (runs.length < 4 && !cs.has("white") && !(runs[0][0] === "blue" && runs[2][0] === "blue"))) return null;
     const inner = full(runs).slice(0, -1).map(x => x[2]);
     if (inner.every(b => b <= 0.55)) return "start";
     if (inner.every(b => b >= 0.45)) return "end";
@@ -831,8 +837,7 @@ function MegaFlagFictional(core, PAL, hooks) {
           // the complexity of the design without it, so it can never win by hiding complexity.
           const { canton, ...base } = d, b = plain.get(JSON.stringify(base));
           const touched = CORNER[canton].filter(s => pickReq[s]);
-          if (!b || !touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) <= 0.12 && ujHalf(pickReq[s]) &&
-                                         pickReq[s].length >= 4)) continue;
+          if (!b || !touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) <= 0.12 && ujHalf(pickReq[s]))) continue;
           mis = mismatch(scores[i].edges, pickReq, opts.tolerance);
           if (mis >= b.mis - 0.02) continue;
           cx = b.cx;
