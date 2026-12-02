@@ -371,14 +371,24 @@ function finishRun(me, ok) {
   const done = me.results.filter(Boolean);
   if (!done.length && !me.best) { setStatus("Stopped before anything was found."); return; }
   const bestScore = Math.max(me.best ? me.best.score : 0, ...done.map(r => r.score));
-  // every distinct mega flag with the best score, from all start flags. Interchangeable flags
-  // (same exact neighbours on every side; rough matches do not count) swapping places do not
-  // make another layout: layouts are compared with each flag replaced by the first of its group.
+  // every distinct mega flag with the best score, from all start flags. Flags that could swap
+  // places do not make another layout: each flag is compared by its exact neighbours on the
+  // sides where it touches another flag (a side on the edge or next to a gap does not count;
+  // rough matches do not count either), so two flags with the same neighbours on those sides
+  // are the same there.
   const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough).rough;
   const exact = adjacency(me.cfg.strictness, me.cfg.flag_set, false);
-  const groupOf = new Map();
-  for (const g of core.flagGroups(exact, Object.keys(exact), null)) for (const c of g) groupOf.set(c, g[0]);
-  const canon = pl => pl.map(([x, y, c]) => [x, y, groupOf.get(c) || c]);
+  const sideSig = new Map();
+  const sigOf = (c, s) => {
+    const k = c + " " + s;
+    if (!sideSig.has(k)) sideSig.set(k, exact[c] ? [...new Set(exact[c][s])].sort().join(",") : c);
+    return sideSig.get(k);
+  };
+  const STEP = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
+  const canon = pl => {
+    const at = new Set(pl.map(([x, y]) => x + "," + y));
+    return pl.map(([x, y, c]) => [x, y, core.SIDES.map(s => at.has(x + STEP[s][0] + "," + (y + STEP[s][1])) ? sigOf(c, s) : "").join("|")]);
+  };
   const seen = new Set(), kept = [];
   for (const r of done) {
     if (r.score !== bestScore) continue;
