@@ -1,0 +1,48 @@
+# Mega Flag
+
+Tile world flags on a grid so that every pair of touching flags has matching edges. How big can it get?
+
+This is the web version of the Python project `mega_flag`. It is a static site with no build step and no dependencies, ready for GitHub Pages.
+Each step of the process is shown in its own tab, and every parameter can be changed:
+
+| Tab | What it shows | Parameters |
+|---|---|---|
+| **1 · Flags** | every flag of the chosen set, as the original image, simplified, or as the stored 24×36 pixel grid; number of neighbours | flag set, colour strictness, filter, sort |
+| **2 · Colours & edges** | original vs. simplified flag with the edge sample points, the colour runs read on each side, a table of runs per strictness level, colour share, a pixel probe and a map of the classifier (hue strip + saturation/value square) | all hue / saturation / value thresholds, number of samples, insets, shortest run, shortest partial edge, plus re-extracting all flags with them |
+| **3 · Matching** | the neighbours on each side of a flag, a side-by-side comparison of two edges with the tolerance bands, the distribution of neighbour counts, and groups of interchangeable flags | boundary tolerance, self matches |
+| **4 · Search** | progress and the best score from each start flag, the resulting mega flag (original / simplified / pixel, PNG and JSON download), and a step-by-step replay of the search with a chart of placed flags and the best score so far | mode (rect / center), algorithm (dfs / bfs / bnb), rectangle or bounding box, max states, time limit, max flags, start flags, reuse, pruning, grouping, workers |
+| **Gallery** | the results saved by the Python program (`output/*.json`) | load any of them into the search |
+
+`js/core.js` is a line-by-line port of `flag_db.py`, `adjacency.py` and `megaflag.py`. It was checked against the Python and gives:
+the same pixel classification (float32 arithmetic included), the same edge runs, the same adjacency at all three strictness levels, and the same dfs / bfs / bnb results (score, arrangement and number of states).
+The search runs in parallel Web Workers.
+
+## Run it
+
+- **GitHub Pages**: push the repository, then go to *Settings → Pages → Deploy from a branch*, and pick the branch and folder `/ (root)`.
+- **Locally**: `python -m http.server` in this folder, then open http://localhost:8000.
+
+You can also open `index.html` straight from disk. Browsers then block reading image pixels, so the simplified views use the stored pixel grid and re-extraction is turned off.
+
+## Update the data
+
+After rebuilding `data/flags.json` with the Python project (`uv run flag_db.py`), run:
+
+```
+python tools/build_data.py "path/to/mega_flag"
+```
+
+This copies the flag images to `data/flags/`, the database to `data/db.js`, and the saved results to `data/gallery.js`.
+
+## Layout
+
+```
+index.html          page
+css/style.css       styles
+js/core.js          algorithms (no DOM), also the Web Worker code
+js/app.js           user interface and visualisations
+data/               flag images, database and gallery (generated)
+tools/build_data.py imports the data from the Python project
+```
+
+Flag images: [flagcdn.com](https://flagcdn.com) (lipis/flag-icons) and Wikimedia Commons.
