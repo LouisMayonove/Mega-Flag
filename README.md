@@ -17,6 +17,7 @@ The app opens on the **Search** page, which works straight away with the Python 
 the same pixel classification (float32 arithmetic included), the same edge runs, the same adjacency at all three strictness levels, and the same dfs / bfs / bnb results (score, arrangement and number of states) when rect mode uses the "first flag in corner" option.
 
 One difference is on purpose. In rect mode `megaflag.py` pins the first flag to the top-left cell, so it misses mega flags with a gap there. By default the web version lets the mega flag sit anywhere in the rectangle and checks the width as flags are placed. The start flag is the first flag in reading order, so each arrangement is still searched only once. Choose "first flag in corner" to get the Python behaviour.
+
 The search runs in parallel Web Workers.
 
 ## Run it
