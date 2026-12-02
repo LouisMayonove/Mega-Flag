@@ -76,7 +76,7 @@ const state = {
   tolerance: DEFAULT_PARAMS.tolerance,
   allowSelf: true,
   selected: "fr",
-  tab: "flags",
+  tab: "search",
 };
 const fdata = c => (state.custom && state.custom[c]) || DB.flags[c];
 const edgesOf = (c, lvl) => fdata(c).edges[lvl];
@@ -380,7 +380,7 @@ function invalidate(...tabs) {
   if (dirty.has(state.tab) && renderers[state.tab]) { dirty.delete(state.tab); renderers[state.tab](); }
 }
 function showTab(tab) {
-  if (!renderers[tab] && tab !== "about") tab = "flags";
+  if (!renderers[tab] && tab !== "about") tab = "search";
   state.tab = tab;
   $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + tab));
@@ -389,6 +389,7 @@ function showTab(tab) {
   chartRedraws.forEach((fn, el) => { if (el.closest(".tab.active")) fn(); });
 }
 $$("#tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$$(".back-to-search").forEach(b => b.addEventListener("click", () => { showTab("search"); scrollTo(0, 0); }));
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
 function initGlobals() {
@@ -1151,7 +1152,32 @@ function updateCli() {
   if (notes.length) txt += "\n" + notes.join("\n");
   $("#s-cli").textContent = txt;
 }
+/** The strip at the top of the search page: what the search runs on, with links to change it. */
+function renderPipe() {
+  const adj = setAdj(), codes = setCodes();
+  let links = 0;
+  for (const c of codes) for (const sd of SIDES) links += adj[c][sd].length;
+  const changed = Object.keys(DEFAULT_PARAMS).some(k => k !== "tolerance" && Math.abs(state.params[k] - DEFAULT_PARAMS[k]) > 1e-9);
+  const tolCustom = Math.abs(state.tolerance - DEFAULT_PARAMS.tolerance) > 1e-9 || !state.allowSelf;
+  const steps = [
+    ["flags", "1 · Flags", `<b>${state.set}</b> set, ${codes.length} flags`, false],
+    ["colours", "2 · Colours & edges", `<b>${state.strictness}</b> strictness (${LEVEL_INFO[state.strictness]}), ` +
+      (state.custom ? "<b>edges re-extracted in the browser</b>" : "edges from the Python database") +
+      (changed && !state.custom ? " · changed parameters not applied yet" : ""), !!state.custom],
+    ["matching", "3 · Matching", `tolerance <b>${state.tolerance.toFixed(3)}</b>${state.allowSelf ? "" : ", no self matches"} → ${fmt(Math.floor(links / 2))} matching pairs`, tolCustom],
+  ];
+  const box = $("#s-pipe");
+  box.innerHTML = "";
+  steps.forEach(([tab, title, desc, custom]) => {
+    box.append(h("button", { class: "pipe-step" + (custom ? " custom" : ""), onclick: () => { showTab(tab); scrollTo(0, 0); } },
+      h("span", { class: "t" }, title), h("span", { class: "d", html: desc }), h("span", { class: "chg" }, "look / change →")));
+    box.append(h("span", { class: "pipe-arrow" }, "→"));
+  });
+  box.append(h("div", { class: "pipe-step here" }, h("span", { class: "t" }, "4 · Search"),
+    h("span", { class: "d" }, "settings and results below")));
+}
 function renderSearchSide() {
+  renderPipe();
   updateCli();
   const sel = $("#a-start");
   if (!sel.value) sel.value = state.selected;
@@ -1475,5 +1501,5 @@ if (location.protocol === "file:") {
   // pixels cannot be read from file:// images in most browsers: find out early
   loadImg(state.selected).catch(() => null);
 }
-showTab(location.hash.slice(1) || "flags");
+showTab(location.hash.slice(1) || "search");
 })();

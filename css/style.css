@@ -282,3 +282,26 @@ pre.cli {
 .g-card p { margin: 0; font-size: .78rem; color: var(--text-2); }
 
 .pipeline li::marker { color: var(--accent); font-weight: 700; }
+
+/* ------------------------------------------------------------- navigation: search first, explore tabs after */
+.tabs .main-tab { font-weight: 600; color: var(--text); }
+.tab-sep {
+  align-self: center; margin: 0 4px 0 14px; padding-left: 14px; border-left: 1px solid var(--border);
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); white-space: nowrap;
+}
+.explore-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+
+.pipe { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; }
+.pipe-step {
+  flex: 1 1 170px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px;
+}
+.pipe-step:hover { border-color: var(--accent); background: var(--accent-soft); }
+.pipe-step .t { font-weight: 650; display: block; }
+.pipe-step .d { font-size: .8rem; color: var(--text-2); display: block; }
+.pipe-step .chg { font-size: .75rem; color: var(--accent); }
+.pipe-step.custom { border-color: var(--accent-2); }
+.pipe-step.custom .d b { color: #a8481a; }
+.pipe-step.here { cursor: default; background: var(--accent-soft); border-color: var(--accent); }
+.pipe-arrow { align-self: center; color: var(--text-2); font-size: 1.1rem; }
+@media (max-width: 760px) { .pipe-arrow { display: none; } }

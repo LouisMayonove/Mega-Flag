@@ -3,14 +3,14 @@
 Tile world flags on a grid so that every pair of touching flags has matching edges. How big can it get?
 
 This is the web version of the Python project `mega_flag`. It is a static site with no build step and no dependencies, ready for GitHub Pages.
-Each step of the process is shown in its own tab, and every parameter can be changed:
+The app opens on the **Search** page, which works straight away with the Python defaults. A strip at its top shows what the search uses (flag set, colour strictness and edges, matching tolerance); each item links to an optional tab where you can look at that step and change its parameters:
 
 | Tab | What it shows | Parameters |
 |---|---|---|
-| **1 · Flags** | every flag of the chosen set, as the original image, simplified, or as the stored 24×36 pixel grid; number of neighbours | flag set, colour strictness, filter, sort |
-| **2 · Colours & edges** | original vs. simplified flag with the edge sample points, the colour runs read on each side, a table of runs per strictness level, colour share, a pixel probe and a map of the classifier (hue strip + saturation/value square) | all hue / saturation / value thresholds, number of samples, insets, shortest run, shortest partial edge, plus re-extracting all flags with them |
-| **3 · Matching** | the neighbours on each side of a flag, a side-by-side comparison of two edges with the tolerance bands, the distribution of neighbour counts, and groups of interchangeable flags | boundary tolerance, self matches |
-| **4 · Search** | progress and the best score from each start flag, the resulting mega flag (original / simplified / pixel, PNG and JSON download), and a step-by-step replay of the search with a chart of placed flags and the best score so far | mode (rect / center), algorithm (dfs / bfs / bnb), rectangle or bounding box, max states, time limit, max flags, start flags, reuse, pruning, grouping, workers |
+| **Flags** | every flag of the chosen set, as the original image, simplified, or as the stored 24×36 pixel grid; number of neighbours | flag set, colour strictness, filter, sort |
+| **Colours & edges** | original vs. simplified flag with the edge sample points, the colour runs read on each side, a table of runs per strictness level, colour share, a pixel probe and a map of the classifier (hue strip + saturation/value square) | all hue / saturation / value thresholds, number of samples, insets, shortest run, shortest partial edge, plus re-extracting all flags with them |
+| **Matching** | the neighbours on each side of a flag, a side-by-side comparison of two edges with the tolerance bands, the distribution of neighbour counts, and groups of interchangeable flags | boundary tolerance, self matches |
+| **Search** (main page) | progress and the best score from each start flag, the resulting mega flag (original / simplified / pixel, PNG and JSON download), and a step-by-step replay of the search with a chart of placed flags and the best score so far | mode (rect / center), algorithm (dfs / bfs / bnb), rectangle or bounding box, max states, time limit, max flags, start flags, reuse, pruning, grouping, workers |
 | **Gallery** | the results saved by the Python program (`output/*.json`) | load any of them into the search |
 
 `js/core.js` is a line-by-line port of `flag_db.py`, `adjacency.py` and `megaflag.py`. It was checked against the Python and gives:
