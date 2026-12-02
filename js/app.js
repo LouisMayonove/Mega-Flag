@@ -12,6 +12,15 @@ const PAL = DB.palette;                                    // colour name -> [r,
 const LEVEL = "loose";
 const GAP = "#dfe2e7";
 const TOLERANCE = PARAMS.tolerance;
+// Places that fly exactly the same flag as another: only the main one is kept in the flag
+// sets, so a mega flag never shows the same flag twice (checked by comparing the images)
+const SAME_FLAG = { bv: "no", sj: "no", mf: "fr", cp: "fr", ea: "es", um: "us", dg: "io" };
+for (const k of Object.keys(DB.sets)) {
+  const set = new Set(DB.sets[k]);
+  DB.sets[k] = DB.sets[k].filter(c => !(SAME_FLAG[c] && set.has(SAME_FLAG[c])));
+}
+/** the other places flying the flag of c */
+const sameFlagAs = c => Object.keys(SAME_FLAG).filter(o => SAME_FLAG[o] === c && DB.flags[o]);
 const SETS = [
   ["countries", "Countries"],
   ["iso", "Countries and territories"],
@@ -713,6 +722,7 @@ async function selectFlag(c) {
   box.replaceChildren(
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
+        sameFlagAs(c).length ? h("p", { class: "small muted" }, `Also the flag of ${sameFlagAs(c).map(name).join(" and ")}, left out of the flag sets so it is not used twice.`) : null,
         h("p", { class: "small muted" }, "Numbers: how well the touching sides match (%). Click one to compare the two sides."),
         h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
       h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
