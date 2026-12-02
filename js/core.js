@@ -344,6 +344,19 @@ function MegaFlagCore() {
   const cellX = k => (k % STRIDE) - OFF;
   const DEAD = -1;
   const ALT_CAP = 24;      // tied mega flags kept per start flag
+  /** A layout as a map "x,y" -> flag, moved so that its top-left flag cell is (0, 0). */
+  function layoutCells(pl) {
+    const mx = Math.min(...pl.map(p => p[0])), my = Math.min(...pl.map(p => p[1]));
+    return new Map(pl.map(([x, y, c]) => [`${x - mx},${y - my}`, c]));
+  }
+  /** Do two layouts differ in at most one cell (one flag swapped, added or removed)?
+   *  Such near-copies are not worth showing as separate layouts. */
+  function nearSame(a, b) {
+    let diff = 0;
+    for (const [k, c] of a) if (b.get(k) !== c && ++diff > 1) return false;
+    for (const k of b.keys()) if (!a.has(k) && ++diff > 1) return false;
+    return true;
+  }
   /** A mega flag's identity: its flags and their positions, wherever it sits. */
   function placementKey(pl) {
     const mx = Math.min(...pl.map(p => p[0])), my = Math.min(...pl.map(p => p[1]));
@@ -538,14 +551,17 @@ function MegaFlagCore() {
      *  Branch and bound only keeps exploring branches that can at most equal the best when
      *  cfg.find_ties is on, and stops doing so once ALT_CAP are found. */
     _alts() {
-      const list = [], keys = new Set();
+      // near-copies (one cell different from a layout already kept) are skipped, so the
+      // ALT_CAP places go to layouts that really differ
+      const list = [], cells = [];
       return {
         list,
-        reset() { list.length = 0; keys.clear(); },
+        reset() { list.length = 0; cells.length = 0; },
         add(pl) {
           if (list.length >= ALT_CAP) return;
-          const k = placementKey(pl);
-          if (!keys.has(k)) { keys.add(k); list.push(pl); }
+          const m = layoutCells(pl);
+          if (cells.some(o => nearSame(o, m))) return;
+          cells.push(m); list.push(pl);
         },
         full: () => list.length >= ALT_CAP,
       };
@@ -921,7 +937,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, placementKey, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

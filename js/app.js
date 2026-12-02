@@ -359,12 +359,17 @@ function finishRun(me, ok) {
   if (!done.length && !me.best) { setStatus("Stopped before anything was found."); return; }
   const bestScore = Math.max(me.best ? me.best.score : 0, ...done.map(r => r.score));
   // every distinct mega flag with the best score, from all start flags
-  const seen = new Set();
+  const seen = new Set(), kept = [];
   for (const r of done) {
     if (r.score !== bestScore) continue;
     for (const pl of r.alts || [r.placements]) {
       const k = core.placementKey(pl);
-      if (!seen.has(k)) { seen.add(k); me.ties.push(pl); }
+      if (seen.has(k)) continue;
+      seen.add(k);
+      // skip near-copies: one flag swapped, added or removed compared with a layout already listed
+      const m = core.layoutCells(pl);
+      if (kept.some(o => core.nearSame(o, m))) continue;
+      kept.push(m); me.ties.push(pl);
     }
   }
   if (!me.ties.length && me.best) me.ties.push(me.best.placements);
