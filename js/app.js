@@ -71,7 +71,7 @@ function hideTip() { tip.classList.remove("show"); }
 const opt = {
   set: "iso", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
   simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 70,
-  marks: true,          // dashed marks on weak joins and on filled-in gaps
+  marks: false,         // dashed marks on weak joins and on filled-in gaps
 };
 
 /* ------------------------------------------------------------------ flag data */
