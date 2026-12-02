@@ -1138,7 +1138,7 @@ async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1)
 /* ------------------------------------------------------------------ */
 /* TAB 4: search                                                       */
 /* ------------------------------------------------------------------ */
-const sState = { mode: "rect", search: "dfs", running: null, results: [], starts: [], shown: -1, cfg: null, meta: null };
+const sState = { mode: "rect", search: "dfs", anchor: "free", running: null, results: [], starts: [], shown: -1, cfg: null, meta: null };
 function segValue(id, onChange) {
   $$(`#${id} button`).forEach(b => b.addEventListener("click", () => {
     $$(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
@@ -1152,13 +1152,14 @@ function initSearch() {
   $("#s-workers").value = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2));
   segValue("s-mode", v => { sState.mode = v; syncModeFields(true); updateCli(); });
   segValue("s-search", v => { sState.search = v; syncModeFields(false); updateCli(); });
+  segValue("s-anchor", v => { sState.anchor = v; syncModeFields(false); updateCli(); });
   $$("#s-form input").forEach(i => i.addEventListener("input", updateCli));
   $("#s-run").addEventListener("click", runSearch);
   $("#s-stop").addEventListener("click", () => sState.running && sState.running.stop());
   $("#a-record").addEventListener("click", recordAnimation);
   $("#s-reset").addEventListener("click", () => {
-    sState.mode = "rect"; sState.search = "dfs";
-    setSeg("s-mode", "rect"); setSeg("s-search", "dfs");
+    sState.mode = "rect"; sState.search = "dfs"; sState.anchor = "free";
+    setSeg("s-mode", "rect"); setSeg("s-search", "dfs"); setSeg("s-anchor", "free");
     syncModeFields(true);
     $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
     $("#s-reuse").checked = false; $("#s-prune").checked = true; $("#s-group").checked = true;
@@ -1170,6 +1171,10 @@ function initSearch() {
 function syncModeFields(modeChanged) {
   $("#s-form").classList.toggle("is-bnb", sState.search === "bnb");
   const rect = sState.mode === "rect";
+  $("#s-form").classList.toggle("is-rect", rect);
+  $("#s-anchor-help").textContent = sState.anchor === "free"
+    ? "The mega flag may sit anywhere inside the rectangle (recommended)."
+    : "Python behaviour: the start flag is pinned to the top-left cell, so mega flags with a gap there are missed.";
   $("#s-size-label").textContent = rect ? "Rectangle (rows × cols)" : "Bounding box limit (optional)";
   if (modeChanged) {
     $("#s-rows").value = rect ? 5 : ""; $("#s-cols").value = rect ? 5 : "";
@@ -1180,7 +1185,7 @@ function getCfg() {
   const starts = $("#s-starts").value.trim().toLowerCase().split(/[\s,]+/).filter(Boolean);
   const ms = numOrNull($("#s-states").value);
   return {
-    flag_set: state.set, strictness: state.strictness, mode: sState.mode, search: sState.search,
+    flag_set: state.set, strictness: state.strictness, mode: sState.mode, search: sState.search, rect_anchor: sState.anchor,
     reuse_flags: $("#s-reuse").checked, max_states: ms ? ms : null, time_limit: numOrNull($("#s-time").value) || null,
     max_flags: numOrNull($("#s-maxflags").value), max_rows: numOrNull($("#s-rows").value), max_cols: numOrNull($("#s-cols").value),
     starts: starts.length ? starts : null, workers: Math.max(1, numOrNull($("#s-workers").value) || 1),
@@ -1201,6 +1206,7 @@ function updateCli() {
   parts.push(`--workers ${c.workers}`);
   let txt = parts.join(" ");
   const notes = [];
+  if (c.mode === "rect" && c.rect_anchor === "free") notes.push("# rectangle 'anywhere' is web-only: megaflag.py pins the first flag to the top-left cell");
   if (c.search === "bnb" && !c.prune) notes.push("# prune=False: set Config(prune=False) in Python (no CLI flag)");
   if (Math.abs(state.tolerance - DEFAULT_PARAMS.tolerance) > 1e-9) notes.push(`# boundary tolerance ${state.tolerance}: set BOUNDARY_TOLERANCE in adjacency.py and rebuild`);
   if (!state.allowSelf) notes.push("# self matches off: set ALLOW_SELF = False in adjacency.py and rebuild");
@@ -1360,7 +1366,8 @@ async function recordAnimation() {
   if (!trace || !trace.length) return;
   // viewport over every step
   let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-  if (cfg.mode === "rect") { x1 = (cfg.max_cols || 5) - 1; y1 = (cfg.max_rows || 5) - 1; }
+  const fixedFrame = cfg.mode === "rect" && cfg.rect_anchor === "corner";
+  if (fixedFrame) { x1 = (cfg.max_cols || 5) - 1; y1 = (cfg.max_rows || 5) - 1; }
   else for (const t of trace) for (const arr of [t.placed, t.open, t.dead]) for (const [x, y] of arr) {
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
@@ -1457,7 +1464,7 @@ function drawAnimFrame() {
       ctx.fillStyle = "#fff"; ctx.font = "600 10px system-ui"; ctx.fillText("S", px(x) + 9, py(y) + 9);
     }
   }
-  if (anim.cfg.mode === "rect") { ctx.strokeStyle = "#14213d"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, W - 2, H - 2); ctx.lineWidth = 1; }
+  if (anim.cfg.mode === "rect" && anim.cfg.rect_anchor === "corner") { ctx.strokeStyle = "#14213d"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, W - 2, H - 2); ctx.lineWidth = 1; }
   // hover names
   cv.onmousemove = ev => {
     const r = cv.getBoundingClientRect();
@@ -1530,7 +1537,8 @@ function loadIntoSearch(c) {
   $("#g-set").value = c.flag_set; $("#g-strict").value = c.strictness;
   fixSelected(); fillFlagSelects();
   sState.mode = c.mode; sState.search = c.search;
-  setSeg("s-mode", c.mode); setSeg("s-search", c.search);
+  sState.anchor = c.rect_anchor || "corner";        // Python results: first flag in the corner
+  setSeg("s-mode", c.mode); setSeg("s-search", c.search); setSeg("s-anchor", sState.anchor);
   syncModeFields(false);
   $("#s-rows").value = c.max_rows ?? ""; $("#s-cols").value = c.max_cols ?? "";
   $("#s-states").value = c.max_states ?? 0; $("#s-time").value = c.time_limit ?? "";

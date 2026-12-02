@@ -327,6 +327,10 @@ function MegaFlagCore() {
   const DEFAULT_CONFIG = {
     mode: "rect", search: "dfs", reuse_flags: false, max_states: 200000, time_limit: null,
     max_flags: null, max_rows: null, max_cols: null, starts: null, prune: true, group_flags: true,
+    // rect mode: "free" = the mega flag may sit anywhere in a rows x cols window (the
+    // start flag is the first flag in reading order); "corner" = the start flag is
+    // pinned to the top-left cell, as in megaflag.py
+    rect_anchor: "free",
   };
 
   class MegaFlagSearch {
@@ -336,7 +340,9 @@ function MegaFlagCore() {
       if (!["rect", "center"].includes(cfg.mode)) throw new Error("mode must be 'rect' or 'center'");
       if (!["dfs", "bfs", "bnb"].includes(cfg.search)) throw new Error("search must be 'dfs', 'bfs' or 'bnb'");
       if (cfg.mode === "rect") { cfg.max_rows = cfg.max_rows || 5; cfg.max_cols = cfg.max_cols || 5; }
+      if (!["free", "corner"].includes(cfg.rect_anchor)) throw new Error("rect_anchor must be 'free' or 'corner'");
       this.cfg = cfg;
+      this.freeRect = cfg.mode === "rect" && cfg.rect_anchor === "free";
       this.codes = Object.keys(adj).sort();
       const n = this.codes.length;
       this.W = Math.max(1, Math.ceil(n / 32));
@@ -424,16 +430,27 @@ function MegaFlagCore() {
       return { score, placements, start, states, complete, rows, cols };
     }
 
+    /** Rect mode, the part of "may a flag go here" that does not depend on the
+     *  other flags. Corner: inside [0, rows) x [0, cols). Free: the start flag
+     *  (0, 0) is the first flag in reading order, so nothing above row 0 and
+     *  nothing left of it in row 0; the width is checked against the bounding
+     *  box as flags are placed (fits / maxCols). */
+    _inRect(y, x) {
+      const rows = this.cfg.max_rows, cols = this.cfg.max_cols;
+      if (y < 0 || y >= rows) return false;
+      if (!this.freeRect) return x >= 0 && x < cols;
+      return x > -cols && x < cols && (y > 0 || x >= 0);
+    }
+
     /* ---------------- frontier search (dfs / bfs) ---------------- */
     _addNeighbours(placed, open, y, x, i) {
       const rect = this.cfg.mode === "rect";
-      const rows = this.cfg.max_rows, cols = this.cfg.max_cols;
       const masks = this.adjmask[i];
       for (let d = 0; d < 4; d++) {
         const ny = y + OFFSETS[d][0], nx = x + OFFSETS[d][1];
         const cell = cellKey(ny, nx);
         if (placed.has(cell)) continue;
-        if (rect && !(ny >= 0 && ny < rows && nx >= 0 && nx < cols)) continue;
+        if (rect && !this._inRect(ny, nx)) continue;
         const prev = open.get(cell);
         open.set(cell, prev === undefined ? masks[d] : bsAnd(prev, masks[d]));
       }
@@ -471,7 +488,8 @@ function MegaFlagCore() {
       const cfg = this.cfg;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
       const rect = cfg.mode === "rect";
-      const maxCols = rect ? null : cfg.max_cols, maxRows = rect ? null : cfg.max_rows;
+      // free rect: the bounding box width is checked as in center mode
+      const maxCols = rect && !this.freeRect ? null : cfg.max_cols, maxRows = rect ? null : cfg.max_rows;
       const dfs = cfg.search === "dfs";
       const root = this._root(this.codes.indexOf(start));
       const seen = new Set([root.s1 * P2 + root.s2]);
@@ -542,10 +560,24 @@ function MegaFlagCore() {
     }
 
     /* ---------------- branch and bound (bnb) ---------------- */
-    _upperBound(nExcluded) {
+    _upperBound(excluded, bbox) {
       const cfg = this.cfg;
       let bound = Infinity;
-      if (cfg.mode === "rect") bound = cfg.max_rows * cfg.max_cols - nExcluded;
+      if (this.freeRect) {
+        // best over every window position still possible for the current
+        // flags: its allowed cells minus the cells ruled out inside it
+        const R = cfg.max_rows, C = cfg.max_cols;
+        const lo = Math.max(bbox[3] - C + 1, -(C - 1)), hi = Math.min(bbox[2], 0);
+        bound = 0;
+        for (let x0 = lo; x0 <= hi; x0++) {
+          let n = R * C - Math.max(0, -x0);         // row 0 left of the start is forbidden
+          for (const k of excluded) {
+            const x = cellX(k), y = cellY(k);
+            if (x >= x0 && x < x0 + C && y >= 0 && y < R && (y > 0 || x >= 0)) n--;
+          }
+          if (n > bound) bound = n;
+        }
+      } else if (cfg.mode === "rect") bound = cfg.max_rows * cfg.max_cols - excluded.size;
       else if (cfg.max_rows != null && cfg.max_cols != null) bound = cfg.max_rows * cfg.max_cols;
       if (cfg.max_flags != null) bound = Math.min(bound, cfg.max_flags);
       if (!cfg.reuse_flags) bound = Math.min(bound, this.codes.length);
@@ -556,7 +588,7 @@ function MegaFlagCore() {
       const cfg = this.cfg, self = this;
       const rect = cfg.mode === "rect";
       const rows = cfg.max_rows, cols = cfg.max_cols;
-      const boxCols = rect ? null : cfg.max_cols, boxRows = rect ? null : cfg.max_rows;
+      const boxCols = rect && !this.freeRect ? null : cfg.max_cols, boxRows = rect ? null : cfg.max_rows;
       const reuse = cfg.reuse_flags, prune = cfg.prune;
       const tmask = this.tmask, tcap = this.tcap, TW = this.TW;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
@@ -580,7 +612,7 @@ function MegaFlagCore() {
           const ny = y + OFFSETS[d][0], nx = x + OFFSETS[d][1];
           const nb = cellKey(ny, nx);
           if (placed.has(nb) || excluded.has(nb)) continue;
-          if (rect && !(ny >= 0 && ny < rows && nx >= 0 && nx < cols)) continue;
+          if (rect && !self._inRect(ny, nx)) continue;
           const prev = open.get(nb);
           undo.push([nb, prev]);
           open.set(nb, prev === undefined ? masks[d] : bsAnd(prev, masks[d]));
@@ -625,7 +657,7 @@ function MegaFlagCore() {
         const blocked = reuse ? zero : full.slice();
         while (open.size && !stopped) {
           if (prune) {
-            const bound = self._upperBound(excluded.size);
+            const bound = self._upperBound(excluded, bbox);
             if (bound <= bestScore || bound < self.globalBest()) break;
           }
           let pick = null, pickCount = 0;

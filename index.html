@@ -201,7 +201,7 @@
   <div class="intro">
     <h2>Find the biggest mega flag</h2>
     <p>Choose your settings on the left and press <b>Run search</b>. A flag can be added next to any placed flag if it matches <i>every</i> placed neighbour. Gaps are allowed, and the score is the number of flags.
-      <b>rect</b> fills a fixed rectangle from its top-left corner. <b>center</b> grows freely from the first flag.
+      <b>rect</b>: the mega flag must fit in a rows × cols rectangle, placed anywhere (gaps, including in the corners, are fine). <b>center</b> grows freely from the first flag.
       <b>dfs</b>/<b>bfs</b> explore states and skip any state they have already seen.
       <b>bnb</b> (branch and bound) creates each arrangement only once and drops branches that cannot beat the best so far. If it is not stopped early, its answer is proven optimal.</p>
   </div>
@@ -220,6 +220,9 @@
             <div class="seg" id="s-search"><button data-v="dfs" class="on">dfs</button><button data-v="bfs">bfs</button><button data-v="bnb">bnb</button></div></div>
           <div class="field two"><span id="s-size-label">Rectangle</span>
             <div><input type="number" id="s-rows" min="1" max="40" value="5"> × <input type="number" id="s-cols" min="1" max="40" value="5"> <span class="muted small">rows × cols</span></div></div>
+          <div class="field rect-only"><span>Position in the rectangle</span>
+            <div class="seg" id="s-anchor"><button data-v="free" class="on">anywhere</button><button data-v="corner">first flag in corner</button></div>
+            <small id="s-anchor-help"></small></div>
           <div class="field"><span>Max states / start</span><input type="number" id="s-states" min="0" step="1000" value="20000"><small>0 = unlimited (Python default: 200 000)</small></div>
           <div class="field"><span>Time limit / start (s)</span><input type="number" id="s-time" min="0" step="0.5" placeholder="none"></div>
           <div class="field"><span>Max flags</span><input type="number" id="s-maxflags" min="1" placeholder="none"></div>
@@ -307,8 +310,11 @@
       <li><b>Edges</b>: each side is sampled (120 points, 3% inside the border) and stored as colour runs <code>[colour, start, end]</code>. Runs shorter than 3.5% of the side are noise and removed.</li>
       <li><b>Matching</b> (<code>adjacency.py</code>): two edges match when they have the same colours in the same order and their boundaries line up within the tolerance.</li>
       <li><b>Search</b> (<code>megaflag.py</code>): dfs/bfs use a shift-invariant state hash to skip states already seen.
+        In rect mode, the web version lets the mega flag sit anywhere in the rectangle. The start flag is the first flag in reading order, so nothing goes above it or to its left in its row.
+        The width is checked against the flags placed so far. The Python version pins the start flag to the top-left cell, which misses mega flags that have a gap there.
+        That behaviour is still available as "first flag in corner".
         Branch and bound finds each polyomino-shaped arrangement only once (Redelmeier's method). It always branches on the most constrained cell.
-        It drops a branch when the rectangle cannot hold more flags than the best already found.</li>
+        It drops a branch when no possible position of the rectangle can hold more flags than the best already found.</li>
       <li><b>Rendering</b> (<code>render.py</code>): three styles. <i>original</i> uses the real images, <i>simplified</i> what the matcher sees, and <i>pixel</i> the stored 24×36 grid.</li>
     </ol>
     <h3>Differences from the Python version</h3>

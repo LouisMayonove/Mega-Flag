@@ -329,3 +329,6 @@ h3 .reset-link { margin-left: auto; }
   background: #fdf0e8; border: 1px solid #f6c7ab; color: #6b2f0f; border-radius: 8px;
   padding: 8px 10px; font-size: .8rem; margin-bottom: 12px;
 }
+
+.rect-only { display: none !important; }
+.is-rect .rect-only { display: flex !important; }
