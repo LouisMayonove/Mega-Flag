@@ -49,6 +49,7 @@ data/profiles.js            the colours along every side
 data/scores.js              the score of every pair of touching sides
 data/flags/, data/tiles/    flag images, and 3:2 tiles of the flags that are not 3:2
 tools/import_flags.py       adds flags from Wikidata and Wikimedia Commons, with their credits
+tools/same_flags.py         groups flags that are the same under different names
 tools/                      scripts that rebuild data/ from the flag images
 ```
 

@@ -12,15 +12,19 @@ const PAL = DB.palette;                                    // colour name -> [r,
 const LEVEL = "loose";
 const GAP = "#dfe2e7";
 const TOLERANCE = PARAMS.tolerance;
-// Places that fly exactly the same flag as another: only the main one is kept in the flag
-// sets, so a mega flag never shows the same flag twice (checked by comparing the images)
-const SAME_FLAG = { bv: "no", sj: "no", mf: "fr", cp: "fr", ea: "es", um: "us", dg: "io" };
+// The same flag under different names (a country and a historical state, a region and a
+// signal flag...), found by tools/same_flags.py: each flag set keeps one of each group, the
+// first it holds, so a mega flag never shows the same flag twice
+const SAME_GROUP = {};                                     // code -> [its group, the main flag first]
+for (const [main, others] of Object.entries(DB.same || {})) {
+  const g = [main, ...others].filter(c => DB.flags[c]);
+  for (const c of g) SAME_GROUP[c] = g;
+}
 for (const k of Object.keys(DB.sets)) {
   const set = new Set(DB.sets[k]);
-  DB.sets[k] = DB.sets[k].filter(c => !(SAME_FLAG[c] && set.has(SAME_FLAG[c])));
+  DB.sets[k] = DB.sets[k].filter(c => !SAME_GROUP[c] || SAME_GROUP[c].find(o => set.has(o)) === c);
 }
-/** the other places flying the flag of c */
-const sameFlagAs = c => Object.keys(SAME_FLAG).filter(o => SAME_FLAG[o] === c && DB.flags[o]);
+const sameFlagAs = c => (SAME_GROUP[c] || []).filter(o => o !== c);
 const SETS = [
   ["countries", "Countries"],
   ["iso", "Countries and territories"],
@@ -829,7 +833,7 @@ function drawWatch() {
 let selected = null;
 function renderGrid() {
   const q = $("#filter").value.trim().toLowerCase();
-  const codes = setCodes().filter(c => !q || name(c).toLowerCase().includes(q) || c === q)
+  const codes = setCodes().filter(c => !q || c === q || [c, ...sameFlagAs(c)].some(o => name(o).toLowerCase().includes(q)))
     .sort((a, b) => name(a).localeCompare(name(b)));
   $("#count").textContent = `${codes.length} flag${codes.length === 1 ? "" : "s"}`;
   $("#grid").replaceChildren(...codes.map(c => h("button", { class: "tile" + (c === selected ? " on" : ""), type: "button", title: name(c), onclick: () => selectFlag(c) },
@@ -867,7 +871,7 @@ async function selectFlag(c) {
   box.replaceChildren(
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
-        sameFlagAs(c).length ? h("p", { class: "small muted" }, `Also the flag of ${sameFlagAs(c).map(name).join(" and ")}, left out of the flag sets so it is not used twice.`) : null,
+        sameFlagAs(c).length ? h("p", { class: "small muted" }, `Same flag as ${sameFlagAs(c).map(name).join(", ")}: used once.`) : null,
         DB.flags[c].credit ? h("p", { class: "small muted" }, h("a", { href: DB.flags[c].credit.page, target: "_blank", rel: "noopener" }, "Wikimedia Commons"),
           ` · ${DB.flags[c].credit.licence}${DB.flags[c].credit.artist ? ` · ${DB.flags[c].credit.artist}` : ""}`) : null,
         h("p", { class: "small muted" }, "Match scores (%). Click one to compare."),
