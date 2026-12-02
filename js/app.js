@@ -1284,6 +1284,7 @@ function initSearch() {
     syncModeFields(true);
     $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
     $("#s-prune").checked = true; $("#s-group").checked = true; $("#s-ties").checked = true;
+    $("#s-shuffle").checked = true; $("#s-seed").value = "";
     $("#s-live").checked = true; $("#s-slow").value = "0";
     $("#s-workers").value = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2));
     updateCli();
@@ -1311,7 +1312,8 @@ function getCfg() {
     reuse_flags: false, max_states: ms ? ms : null, time_limit: numOrNull($("#s-time").value) || null,
     max_flags: numOrNull($("#s-maxflags").value), max_rows: numOrNull($("#s-rows").value), max_cols: numOrNull($("#s-cols").value),
     starts: starts.length ? starts : null, workers: Math.max(1, numOrNull($("#s-workers").value) || 1),
-    prune: $("#s-prune").checked, group_flags: $("#s-group").checked, find_ties: $("#s-ties").checked, verbose: false,
+    prune: $("#s-prune").checked, group_flags: $("#s-group").checked, find_ties: $("#s-ties").checked,
+    random_order: $("#s-shuffle").checked, seed: $("#s-shuffle").checked ? numOrNull($("#s-seed").value) : null, verbose: false,
   };
 }
 function updateCli() {
@@ -1329,6 +1331,7 @@ function updateCli() {
   let txt = parts.join(" ");
   const notes = [];
   if (c.mode === "rect" && c.rect_anchor === "free") notes.push("# rectangle 'anywhere' is web-only: megaflag.py pins the first flag to the top-left cell");
+  if (c.random_order) notes.push("# random flag order: web only, megaflag.py always tries the flags in the same order");
   if (c.search === "bnb" && c.find_ties) notes.push("# tied solutions: web only, megaflag.py keeps the first mega flag it finds");
   if (c.search === "bnb" && !c.prune) notes.push("# prune=False: set Config(prune=False) in Python (no CLI flag)");
   if (Math.abs(state.tolerance - DEFAULT_PARAMS.tolerance) > 1e-9) notes.push(`# boundary tolerance ${state.tolerance}: set BOUNDARY_TOLERANCE in adjacency.py and rebuild`);
@@ -1370,6 +1373,8 @@ function renderSearchSide() {
 function searchStatus(text) { $("#s-status").textContent = text; }
 async function runSearch() {
   const cfg = getCfg();
+  // a new random order for every run, unless a seed was entered
+  if (cfg.random_order && cfg.seed == null) cfg.seed = Math.floor(Math.random() * 2 ** 31);
   const adj = setAdj();
   let probeSearch;
   try { probeSearch = new core.MegaFlagSearch(cfg, adj); }
@@ -1501,7 +1506,8 @@ function showStartResult(i, tie) {
     // the whole run, not this start flag alone
     grid, strictness: meta.strictness, json, nav, ...runCompleteness(),
     filename: `megaflag_${meta.set}_${meta.strictness}_${cfg.mode}_${cfg.search}${cfg.reuse_flags ? "_reuse" : ""}${nav ? "_" + (tie + 1) : ""}`,
-    info: [["start", `${name(res.start)} (${res.start})`], ["states", fmt(res.states)], ["set", meta.set], ["strictness", meta.strictness]],
+    info: [["start", `${name(res.start)} (${res.start})`], ["states", fmt(res.states)], ["set", meta.set], ["strictness", meta.strictness],
+      ...(cfg.seed != null ? [["seed", String(cfg.seed)]] : [])],
   });
 }
 
@@ -1737,6 +1743,7 @@ function loadIntoSearch(c) {
   $("#s-states").value = c.max_states ?? 0; $("#s-time").value = c.time_limit ?? "";
   $("#s-maxflags").value = c.max_flags ?? ""; $("#s-starts").value = (c.starts || []).join(" ");
   $("#s-prune").checked = c.prune !== false; $("#s-group").checked = c.group_flags !== false; $("#s-ties").checked = !!c.find_ties;
+  $("#s-shuffle").checked = !!c.random_order; $("#s-seed").value = c.random_order && c.seed != null ? c.seed : "";
   dirty.add("flags"); dirty.add("colours"); dirty.add("matching"); dirty.add("gallery");
   showTab("search");
   invalidate("search");

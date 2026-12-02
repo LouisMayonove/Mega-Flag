@@ -230,6 +230,10 @@
           <label class="check bnb-only"><input type="checkbox" id="s-prune" checked> prune with the upper bound</label>
           <label class="check bnb-only"><input type="checkbox" id="s-group" checked> group interchangeable flags</label>
           <label class="check bnb-only" title="Keep exploring branches that can only equal the best, until 24 mega flags with the best flag count are found per start flag, so you can switch between them. Slower; the best flag count does not change."><input type="checkbox" id="s-ties" checked> look for tied solutions</label>
+          <div class="field"><span>Flag order</span>
+            <label class="check" title="Try the flags at each step in a random order, drawn again for every run, so runs stopped by the state or time limit explore different mega flags. A complete search finds the same flag count either way."><input type="checkbox" id="s-shuffle" checked> random, new for every run</label>
+            <input type="number" id="s-seed" min="0" step="1" placeholder="seed: random">
+            <small>enter a seed to repeat a run</small></div>
           <div class="field"><span>Workers</span><input type="number" id="s-workers" min="1" max="64"><small>parallel Web Workers</small></div>
           <div class="field"><span>Live view</span>
             <label class="check"><input type="checkbox" id="s-live" checked> show the search while it runs</label>

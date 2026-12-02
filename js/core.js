@@ -365,6 +365,16 @@ function MegaFlagCore() {
     while (e > 0) { if (e & 1) r = mulmod(r, b, p); b = mulmod(b, b, p); e = Math.floor(e / 2); }
     return r;
   }
+  function hashStr(str) {             // FNV-1a
+    let h = 0x811C9DC5;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+    return h >>> 0;
+  }
+  /** Fisher-Yates shuffle in place with rand(), or nothing when rand is null. */
+  function shuffle(a, rand) {
+    if (rand) for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
   function rng(seed) {                 // mulberry32
     return () => {
       seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -427,15 +437,9 @@ function MegaFlagCore() {
       } else {
         this.types = this.codes.map(c => [c]);
       }
-      this.typeOf = new Map();
-      this.types.forEach((g, t) => g.forEach(c => this.typeOf.set(c, t)));
-      this.TW = Math.max(1, Math.ceil(this.types.length / 32));
-      this.tmask = this.types.map(g => SIDES.map(s => {
-        const m = new Uint32Array(this.TW);
-        for (const o of adj[g[0]][s]) { const t = this.typeOf.get(o); if (t !== undefined) m[t >> 5] |= 1 << (t & 31); }
-        return m;
-      }));
-      this.tcap = this.types.map(g => g.length);
+      this.adj = adj;
+      this.baseTypes = this.types;
+      this._setTypes(this.types);
       // live view: {interval (ms between snapshots), delay (ms per step, slow motion),
       // post(snapshot)} or null; onImprove(score, placements) when a better mega flag
       // than any known so far is found
@@ -443,7 +447,22 @@ function MegaFlagCore() {
       this.onImprove = null;
     }
 
-    defaultStarts() { return this.types.map(g => g[0]); }
+    defaultStarts() { return this.baseTypes.map(g => g[0]); }
+
+    /** Number the types in this order: branch and bound tries the candidates of a cell in
+     *  increasing type number, so this order is the order in which flags are tried. */
+    _setTypes(types) {
+      this.types = types;
+      this.typeOf = new Map();
+      types.forEach((g, t) => g.forEach(c => this.typeOf.set(c, t)));
+      this.TW = Math.max(1, Math.ceil(types.length / 32));
+      this.tmask = types.map(g => SIDES.map(s => {
+        const m = new Uint32Array(this.TW);
+        for (const o of this.adj[g[0]][s]) { const t = this.typeOf.get(o); if (t !== undefined) m[t >> 5] |= 1 << (t & 31); }
+        return m;
+      }));
+      this.tcap = types.map(g => g.length);
+    }
 
     /** Called at every search step when the live view is on: sends a snapshot
      *  every `interval` ms, or every step (then waits `delay` ms) in slow motion. */
@@ -491,6 +510,18 @@ function MegaFlagCore() {
     searchFrom(start) {
       if (!this.typeOf.has(start)) throw new Error(`start flag '${start}' is not in the flag set`);
       const t0 = Date.now();
+      // random order (web only): cfg.seed set -> the flags at each step, and which flag of a group
+      // of interchangeable flags is used, are tried in an order drawn from the seed and the start
+      // flag, so runs with different seeds explore different parts of the search when they are
+      // stopped early. The result of a complete search is the same size either way.
+      // One random order for the whole search (types renumbered, members of a group shuffled):
+      // trying the flags in the same order at every step finds far bigger mega flags when the
+      // search is stopped early than reshuffling at each step does.
+      const rand = this.cfg.seed != null ? rng((this.cfg.seed ^ hashStr(start)) >>> 0) : null;
+      if (rand) this._setTypes(shuffle(this.baseTypes.map(g => shuffle(g.slice(), rand)), rand));
+      else if (this.types !== this.baseTypes) this._setTypes(this.baseTypes);
+      // frontier searches try flags (not types): by the same order
+      this.rankI = rand ? Int32Array.from(this.codes, c => this.typeOf.get(c)) : null;
       const res = this.cfg.search === "bnb" ? this._searchBnb(start) : this._searchFrontier(start);
       res.ms = Date.now() - t0;
       return res;
@@ -616,6 +647,7 @@ function MegaFlagCore() {
         for (const cell of cells) {
           const cy = cellY(cell), cx = cellX(cell);
           const bits = bsBits(open.get(cell), blocked);
+          if (this.rankI) { const rk = this.rankI; bits.sort((a, b) => rk[a] - rk[b]); }
           const minx = Math.min(node.minx, cx), miny = Math.min(node.miny, cy);
           if (!bits.length
               || (maxCols != null && Math.max(node.maxx, cx) - minx >= maxCols)
