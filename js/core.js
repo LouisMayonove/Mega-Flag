@@ -1088,6 +1088,129 @@ function MegaFlagCore() {
     return n;
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Match scores from the real colours along the sides (experimental) */
+  /* ---------------------------------------------------------------- */
+  // data/profiles.js: per flag and side, PROFILE_SAMPLES colours read at two depths. A score
+  // from 0 to 1 says how well two touching sides match; it is shown in Explore, next to the
+  // matching by colour runs, to tune it before it is used by the search.
+  const SCORE = {
+    near: 12,       // colour distance (OKLab x 100) at which a sample counts half
+    window: 2,      // a sample may be compared with samples this many places away (2 of 40: 5%)
+    corner: 0.1,    // samples within this share of either end count less...
+    cornerWeight: 0.25, // ...down to this weight at the very end
+    plain: 8,       // a side is plain when its samples are this close to their mean colour
+    change: 15,     // a colour change between two samples, for the gradient
+    gradient: 0.8,  // score of a plain side next to a side mixing its colour with one other
+    // weight of lightness in the colour distance, per strictness: relaxed matching puts light
+    // blue with blue and maroon with red, colours that differ mostly in lightness
+    lightness: { loose: 0.35, medium: 0.6, strict: 1 },
+  };
+  function srgbToOklab(r, g, b) {
+    const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    const R = lin(r), G = lin(g), B = lin(b);
+    const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+    const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+    const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+    return [
+      100 * (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s),
+      100 * (1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s),
+      100 * (0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s),
+    ];
+  }
+  /** One stored side reading (base64 RGB, or [base64, alpha mask]) -> {rgb, lab, alpha, n}. */
+  function decodeProfile(entry) {
+    const [b64, mask] = Array.isArray(entry) ? entry : [entry, null];
+    const bin = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("binary");
+    const n = bin.length / 3, rgb = new Uint8Array(bin.length), lab = new Float32Array(n * 3);
+    for (let i = 0; i < bin.length; i++) rgb[i] = bin.charCodeAt(i);
+    for (let i = 0; i < n; i++) lab.set(srgbToOklab(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]), 3 * i);
+    const alpha = mask ? Uint8Array.from(mask, ch => ch === "1" ? 1 : 0) : null;
+    return { rgb, lab, alpha, n };
+  }
+  let kL = 1;   // lightness weight of the score being computed (see sideScore)
+  function labDist(A, i, B, j) {
+    const dl = kL * (A[3 * i] - B[3 * j]), da = A[3 * i + 1] - B[3 * j + 1], db = A[3 * i + 2] - B[3 * j + 2];
+    return Math.sqrt(dl * dl + da * da + db * db);
+  }
+  const opaqueAt = (p, i) => !p.alpha || p.alpha[i] === 1;
+  /** Colour agreement of two readings: per sample, the closest colour on the other side within
+   *  SCORE.window places, as a similarity, weighted less near the corners; both ways. */
+  function agreement(a, b) {
+    const n = Math.min(a.n, b.n), w = SCORE.window, near2 = SCORE.near * SCORE.near;
+    let sum = 0, wsum = 0, overlap = 0;
+    for (const [P, Q] of [[a, b], [b, a]]) {
+      for (let i = 0; i < n; i++) {
+        if (!opaqueAt(P, i) || !opaqueAt(Q, i)) continue;
+        if (P === a) overlap++;
+        let d = Infinity;
+        for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++)
+          if (opaqueAt(Q, j)) d = Math.min(d, labDist(P.lab, i, Q.lab, j));
+        const pos = Math.min(i + 0.5, n - i - 0.5) / n;
+        const weight = pos >= SCORE.corner ? 1 : SCORE.cornerWeight + (1 - SCORE.cornerWeight) * pos / SCORE.corner;
+        sum += weight / (1 + d * d / near2);
+        wsum += weight;
+      }
+    }
+    if (overlap < n / 3) return 0;
+    return wsum ? sum / wsum : 0;
+  }
+  /** A plain reading: its mean colour, or null. */
+  function plainColour(p) {
+    const mean = [0, 0, 0];
+    let k = 0;
+    for (let i = 0; i < p.n; i++) if (opaqueAt(p, i)) { for (let c = 0; c < 3; c++) mean[c] += p.lab[3 * i + c]; k++; }
+    if (k < p.n * 0.9) return null;
+    const m = Float32Array.from(mean, v => v / k);
+    for (let i = 0; i < p.n; i++) if (opaqueAt(p, i) && labDist(p.lab, i, m, 0) > SCORE.plain) return null;
+    return m;
+  }
+  /** Gradient: a plain side next to a side that alternates between that colour and one other
+   *  (3 colour changes or more): SCORE.gradient, else 0. */
+  function gradientScore(plain, mixed) {
+    // telling the two colours of the mix apart needs lightness at full weight (black is not
+    // dark green, even when relaxed matching puts maroon with red)
+    const k = kL;
+    kL = 1;
+    try { return gradientInner(plain, mixed); } finally { kL = k; }
+  }
+  function gradientInner(plain, mixed) {
+    const c = plainColour(plain);
+    if (!c || plainColour(mixed)) return 0;
+    let changes = 0;
+    for (let i = 1; i < mixed.n; i++) if (labDist(mixed.lab, i, mixed.lab, i - 1) > SCORE.change) changes++;
+    if (changes < 3) return 0;
+    const far = [];
+    let same = 0;
+    for (let i = 0; i < mixed.n; i++) {
+      if (labDist(mixed.lab, i, c, 0) <= SCORE.near) same++;
+      else far.push(i);
+    }
+    if (same < mixed.n * 0.1 || !far.length) return 0;
+    // the other samples: one other colour (most of them close to their mean)
+    const m = [0, 0, 0];
+    for (const i of far) for (let k = 0; k < 3; k++) m[k] += mixed.lab[3 * i + k] / far.length;
+    const other = Float32Array.from(m);
+    const close = far.filter(i => labDist(mixed.lab, i, other, 0) <= SCORE.change).length;
+    return close >= far.length * 0.8 ? SCORE.gradient : 0;
+  }
+  /**
+   * How well side A (readings at both depths) matches side B, the side of the other flag that
+   * touches it: { score, agree, gradient, depths: [ia, ib] }. Every pair of depths is tried and
+   * the best kept, so an ornament just inside the border (Kazakhstan) does not count.
+   */
+  function sideScore(A, B, strictness = "loose") {
+    kL = SCORE.lightness[strictness] != null ? SCORE.lightness[strictness] : 1;
+    let best = { score: 0, agree: 0, gradient: 0, depths: [0, 0] };
+    for (let ia = 0; ia < A.length; ia++) for (let ib = 0; ib < B.length; ib++) {
+      const agree = agreement(A[ia], B[ib]);
+      const gradient = Math.max(gradientScore(A[ia], B[ib]), gradientScore(B[ib], A[ia]));
+      const score = Math.max(agree, gradient);
+      if (score > best.score) best = { score, agree, gradient, depths: [ia, ib] };
+    }
+    return best;
+  }
+
   function restrict(adj, members) {
     const out = {};
     for (const c of Object.keys(adj)) {
@@ -1108,7 +1231,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, addRoughMatches, roughJoins, flagGroups, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, sideScore, addRoughMatches, roughJoins, flagGroups, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

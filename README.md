@@ -17,7 +17,8 @@ It is a static site: no build step, no dependencies.
 2. **Edges**: each side is read just inside the border as a sequence of colour runs. Short runs are noise; runs that narrow towards a corner (diagonals meeting there) are dropped.
 3. **Matching**: two flags can touch when the touching sides have the same colours in the same order, with the colour changes within 5% of each other.
 4. **Search**: flags placed by hand are kept where they are and the search grows around them; otherwise branch and bound, from every flag in turn, in a random order for each run, on parallel Web Workers. It branches on the most constrained cell and drops branches that cannot beat the best found so far. Flags with exactly the same neighbours are searched as one.
-5. **Gap filling**: first flags already in the mega flag, then made-up designs scored on how well their edges match and how simple they are.
+5. **Match scores (experimental)**: each side is also stored as 40 real colours at two depths (data/profiles.js, from tools/edge_profiles.py). core.sideScore scores two touching sides from 0 to 1 by perceptual colour distance (OKLab, lightness weighted less when matching is relaxed), allowing colour changes 5% apart and weighting the corners less; a plain side next to a side mixing its colour with one other scores as a gradient. The scores are only shown in Explore for now (under each side of a flag) and checked with `node tools/score_check.js`.
+6. **Gap filling**: first flags already in the mega flag, then made-up designs scored on how well their edges match and how simple they are.
 
 ## Layout
 
@@ -29,6 +30,8 @@ js/fictional.js     made-up flags for the gaps
 js/app.js           the page's behaviour
 data/db.js          the flags: names, sets, edges and a small pixel grid of each
 data/shallow.js     every edge read a second time, closer to the border (to spot corner wedges)
+data/profiles.js    the real colours along every side (match scores; loaded when Explore needs them)
+data/tiles/         flags that are not 3:2, refitted to 3:2
 data/flags/         flag images
 tools/              scripts that rebuild data/ from the flag images
 ```

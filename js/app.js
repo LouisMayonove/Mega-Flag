@@ -718,7 +718,7 @@ async function selectFlag(c) {
     const because = why[s] === "mixed" ? "a mix of two colours: also plain sides of either colour"
       : why[s] === "corners" ? "no exact match: matching once thin corner colours are ignored"
       : why[s] ? `no exact match: the same colour on at least ${why[s]}% of the side` : "";
-    return h("div", { class: "side" },
+    return h("div", { class: "side", "data-side": s },
       h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` +
         (nRough ? nRough === list.length ? ", roughly" : `, ${nRough} roughly` : "") : "nothing fits")),
       because ? h("p", { class: "small muted" }, because) : null,
@@ -737,6 +737,87 @@ async function selectFlag(c) {
       h("figure", null, simp, h("figcaption", null, "its colours, as the matching reads them"))),
     h("div", { class: "sides" }, SIDES.map(side)));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  showScores(c, box).catch(e => console.error(e));
+}
+
+/* ------------------------------------------------------------------ match scores (experimental) */
+// The real colours along each side (data/profiles.js, loaded when first needed) give each pair
+// of touching sides a score (core.sideScore). Shown under each side of the flag's detail, next
+// to the matching by colour runs, to tune the score before the search uses it.
+let profilesPromise = null;
+function loadProfiles() {
+  if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "data/profiles.js";
+    sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
+    sc.onerror = () => reject(new Error("cannot load the side colours"));
+    document.head.append(sc);
+  });
+  return profilesPromise;
+}
+const profCache = new Map();
+function profileOf(c, s) {
+  const P = window.MEGAFLAG_PROFILES.flags[c];
+  if (!P) return null;
+  const k = c + " " + s;
+  if (!profCache.has(k)) profCache.set(k, P[s].map(core.decodeProfile));
+  return profCache.get(k);
+}
+const SCORE_SHOWN = 12;
+async function showScores(c, box) {
+  await loadProfiles();
+  if (selected !== c) return;
+  const exact = adjacency(opt.strictness, opt.set, null);
+  const { rough } = roughMatches();
+  for (const s of SIDES) {
+    const el = box.querySelector(`.side[data-side="${s}"]`);
+    const mine = profileOf(c, s);
+    if (!el || !mine) continue;
+    const scored = [];
+    for (const o of setCodes()) {
+      if (o === c) continue;
+      const theirs = profileOf(o, OPPOSITE_SIDE[s]);
+      if (theirs) scored.push([o, core.sideScore(mine, theirs, opt.strictness)]);
+    }
+    scored.sort((a, b) => b[1].score - a[1].score);
+    const compare = h("div", { class: "compare" });
+    const chip = ([o, r]) => {
+      const today = exact[c][s].includes(o) ? "exact" : rough.has(`${c} ${s} ${o}`) ? "rough" : "none";
+      return h("button", { class: "score-chip " + today, type: "button",
+        title: `${name(o)}: score ${Math.round(r.score * 100)}%` + (today === "exact" ? ", an exact match today" : today === "rough" ? ", a rough match today" : ", no match today"),
+        onclick: () => showCompare(compare, c, s, o, r) }, flagImg(o), h("span", null, `${Math.round(r.score * 100)}`));
+    };
+    el.append(h("div", { class: "by-score" },
+      h("p", { class: "small muted" }, "By score (experimental): ", h("span", { class: "key exact" }, "exact today"), " ",
+        h("span", { class: "key rough" }, "rough today"), " ", h("span", { class: "key none" }, "no match today")),
+      h("div", { class: "score-chips" }, scored.slice(0, SCORE_SHOWN).map(chip)),
+      compare));
+  }
+}
+const OPPOSITE_SIDE = { top: "bottom", bottom: "top", left: "right", right: "left" };
+/** a side's colours as a strip, first sample on the left */
+function stripCanvas(p) {
+  const cv = canvas(p.n, 1), ctx = cv.getContext("2d"), img = ctx.createImageData(p.n, 1);
+  for (let i = 0; i < p.n; i++) {
+    img.data.set([p.rgb[3 * i], p.rgb[3 * i + 1], p.rgb[3 * i + 2], p.alpha && !p.alpha[i] ? 0 : 255], 4 * i);
+  }
+  ctx.putImageData(img, 0, 0);
+  cv.className = "strip";
+  return cv;
+}
+function showCompare(box, c, s, o, r) {
+  const a = profileOf(c, s)[r.depths[0]], b = profileOf(o, OPPOSITE_SIDE[s])[r.depths[1]];
+  const along = s === "top" || s === "bottom" ? "left to right" : "top to bottom";
+  const depth = i => `${window.MEGAFLAG_PROFILES.depths[i] * 100}% in`;
+  box.replaceChildren(
+    h("div", { class: "compare-head" }, h("b", null, `${name(c)} (${s}) and ${name(o)}: ${Math.round(r.score * 100)}%`),
+      h("button", { class: "btn small", type: "button", onclick: () => box.replaceChildren() }, "\u2715")),
+    h("div", { class: "strips" },
+      h("span", null, `${name(c)}, ${depth(r.depths[0])}`), stripCanvas(a),
+      h("span", null, `${name(o)}, ${depth(r.depths[1])}`), stripCanvas(b)),
+    h("p", { class: "small muted" }, `Colours ${along}. Colour agreement ${Math.round(r.agree * 100)}%` +
+      (r.gradient ? `, gradient ${Math.round(r.gradient * 100)}% (a plain side next to a mix of its colour and one other)` : "") +
+      ". The best of the two depths of each side is used."));
 }
 
 /* ------------------------------------------------------------------ rough matches threshold */
