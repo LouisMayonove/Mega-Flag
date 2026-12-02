@@ -456,7 +456,7 @@ function progress(me) {
   const secs = (performance.now() - me.t0) / 1000;
   $("#progress").firstElementChild.style.width = Math.min(100, Math.max(me.done / me.starts.length, secs / me.budget) * 100) + "%";
   const s = me.shown;
-  setStatus(`Searching… ${s ? `from ${esc(name(s.start))}: <b>${s.score}</b> flags` : ""}${me.best ? ` · best so far: <b>${me.best.score}</b>` : ""}`);
+  setStatus(`Searching…${s ? ` from ${esc(name(s.start))}: <b>${s.score}</b>` : ""}${me.best ? ` · best <b>${me.best.score}</b>` : ""}`);
 }
 function finishRun(me, ok) {
   const done = me.results.filter(Boolean);
@@ -509,7 +509,7 @@ function finishRun(me, ok) {
     let lo = 1, hi = 19;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1, k = pick(mid / 20);
-      if (k) { kept = k; lo = mid + 1; } else hi = mid - 1;
+      if (k) { kept = k; me.similarLimit = mid / 20; lo = mid + 1; } else hi = mid - 1;
     }
   }
   me.ties = (kept || all.map((_, i) => i).slice(0, MAX_LAYOUTS)).map(i => all[i]);
@@ -519,6 +519,7 @@ function finishRun(me, ok) {
   me.stopped = !ok && !me.timedOut;          // the Stop button, not the time running out
   me.tie = 0;
   showTie();
+  document.dispatchEvent(new Event("megaflag:run"));
 }
 function gridOf(placements) {
   const cfg = run.cfg;
@@ -546,28 +547,26 @@ function showTie() {
 }
 function describe() {
   const me = run, g = show.base, rows = g.length, cols = g[0].length;
+  const pct = v => Math.round(v * 100) + "%";
+  const joinText = (joins, t) => {
+    if (!joins.length) return "";
+    const weak = joins.filter(v => v < t / 100).length;
+    return ` · joins ${pct(joins.reduce((a, v) => a + v, 0) / joins.length)} on average` +
+      (weak ? ` · <span class="note">${weak} below ${t}%</span>` : "");
+  };
   if (me.edited) {
     const n = g.flat().filter(Boolean).length, p = pinned().length;
-    if (!n) { setStatus(`An empty ${rows} × ${cols} grid. Click a cell to place a flag, or make a mega flag.`); return; }
-    const joins = core.joinScores(placementsOf(g), runScoreOf).map(j => j[3]);
-    const nRough = joins.filter(v => v < opt.threshold / 100).length;
-    setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b>, ${rows} × ${cols}, changed by hand.` +
-      (p ? ` ${p} pinned (blue dot${p > 1 ? "s" : ""}): ${p > 1 ? "they stay" : "it stays"} when you make a new mega flag.` : "") +
-      (nRough ? ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${opt.threshold}% threshold${opt.marks ? " (orange marks)" : ""}.</span>` : "") + fillText());
+    if (!n) { setStatus(`Empty ${rows} × ${cols} grid: click a cell to place a flag.`); return; }
+    setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b> · ${rows} × ${cols}${p ? ` · ${p} pinned` : ""}` +
+      joinText(core.joinScores(placementsOf(g), runScoreOf).map(j => j[3]), opt.threshold) + fillText());
     return;
   }
   const full = me.score === rows * cols;
-  const time = me.budget >= 60 ? `${me.budget / 60} minute${me.budget > 60 ? "s" : ""}` : `${me.budget} seconds`;
-  const joins = core.joinScores(me.ties[me.tie], runScoreOf).map(j => j[3]);
-  const nRough = joins.filter(v => v < me.cfg.threshold / 100).length;
-  let text = `<b>${me.score} flags</b>, ${rows} × ${cols}${me.fixed ? `, around your ${me.fixed} pinned flag${me.fixed > 1 ? "s" : ""}` : ""}. `;
-  if (me.stopped) text += "You stopped the search: a bigger one may exist.";
-  else if (me.complete) text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.")
-    : me.fixed ? `This is the most flags possible around your pinned flags.` : "This is the biggest mega flag possible with these settings.";
-  else text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.") : `The biggest found in ${time}. Search longer to try for a bigger one.`;
-  if (me.ties.length > 1) text += ` There are other layouts with as many flags: use ‹ ›.`;
-  if (joins.length) text += ` Its joins score ${Math.round(joins.reduce((t, v) => t + v, 0) / joins.length * 100)}% on average, the weakest ${Math.round(Math.min(...joins) * 100)}%.`;
-  if (nRough) text += ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${me.cfg.threshold}% threshold${opt.marks ? " (orange marks)" : ""}: a side that nothing else fits.</span>`;
+  let text = `<b>${me.score} flags</b> · ${rows} × ${cols}${me.fixed ? ` · around ${me.fixed} pinned` : ""}`;
+  if (me.stopped) text += " · stopped";
+  else if (!full && me.complete) text += " · the most possible";
+  else if (!full) text += ` · best in ${me.budget >= 60 ? `${me.budget / 60} min` : `${me.budget} s`}`;
+  text += joinText(core.joinScores(me.ties[me.tie], runScoreOf).map(j => j[3]), me.cfg.threshold);
   setStatus(text + fillText());
 }
 function fillText() {
@@ -577,8 +576,8 @@ function fillText() {
     const made = f.result.fakes.length, approx = f.result.fakes.filter(id => !Fictional.get(id).exact).length;
     const reused = f.result.reused.filter(u => f.inSearch.has(u.code)).length;
     const parts = [];
-    if (reused) parts.push(`${reused} flag${reused > 1 ? "s" : ""} used again${opt.marks ? " (green outline)" : ""}`);
-    if (made) parts.push(`${made} made-up flag${made > 1 ? "s" : ""}${opt.marks ? ` (dark outline${approx ? `, orange where the edges only roughly match` : ""})` : ""}`);
+    if (reused) parts.push(`${reused} used again`);
+    if (made) parts.push(`${made} made up${approx ? ` (${approx} rough)` : ""}`);
     text += `<br>Gaps filled: ${parts.join(", ")}.`;
     if (f.added.length) text += ` <span class="note">${esc(f.added.map(name).join(", "))} also fit${f.added.length > 1 ? "" : "s"} a gap: a longer search may find a bigger mega flag.</span>`;
     if (f.result.unfilled.length) text += ` ${f.result.unfilled.length} gap${f.result.unfilled.length > 1 ? "s" : ""} could not be filled.`;
@@ -854,9 +853,9 @@ async function selectFlag(c) {
       onclick: () => showCompare(compare, c, s, o) }, flagImg(o), h("span", null, `${Math.round(score(o) * 100)}`));
     return h("div", { class: "side", "data-side": s },
       h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` : "nothing fits")),
-      nWeak ? h("p", { class: "small muted" }, "Nothing reaches the threshold here: its best matches (dashed).") : null,
+      nWeak ? h("p", { class: "small muted" }, "None above the threshold: best matches.") : null,
       h("div", { class: "score-chips" }, list.map(o => chip(o, isWeak(o) ? "weak" : "ok"))),
-      below.length ? h("p", { class: "small muted below-label" }, "Closest below the threshold:") : null,
+      below.length ? h("p", { class: "small muted below-label" }, "Below the threshold:") : null,
       below.length ? h("div", { class: "score-chips" }, below.map(o => chip(o, "below"))) : null,
       compare);
   };
@@ -864,7 +863,7 @@ async function selectFlag(c) {
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
         sameFlagAs(c).length ? h("p", { class: "small muted" }, `Also the flag of ${sameFlagAs(c).map(name).join(" and ")}, left out of the flag sets so it is not used twice.`) : null,
-        h("p", { class: "small muted" }, "Numbers: how well the touching sides match (%). Click one to compare the two sides."),
+        h("p", { class: "small muted" }, "Match scores (%). Click one to compare."),
         h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
       h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
         h("figcaption", null, Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 ? "the flag" : "the real flag")),
@@ -954,17 +953,10 @@ function thresholdEdges() {
 function showThresholdPreview() {
   $("#threshold-value").textContent = `${opt.threshold}%`;
   const { accepted, refused } = thresholdEdges();
-  const weak = weakMatches(), sides = new Set([...weak].map(k => k.split(" ").slice(0, 2).join(" ")));
-  const adj = adjacency(), pairs = Object.values(adj).reduce((n, a) => n + a.right.length + a.bottom.length, 0);
-  box_(sides.size, pairs, accepted, refused);
-}
-function box_(nWeak, pairs, accepted, refused) {
   $("#threshold-preview").replaceChildren(
-    h("p", { class: "small muted" }, `${pairs} pairs of sides can touch. ` +
-      (nWeak ? `${nWeak} side${nWeak > 1 ? "s" : ""} with nothing above the threshold take their best match.` : "")),
     h("div", { class: "pairs" },
-      accepted ? pairView(accepted, "Weakest accepted:", "ok") : h("p", { class: "small muted" }, "Nothing is accepted."),
-      refused ? pairView(refused, "Best refused:", "no") : h("p", { class: "small muted" }, "Nothing is refused.")));
+      accepted ? pairView(accepted, "Weakest accepted:", "ok") : null,
+      refused ? pairView(refused, "Best refused:", "no") : null));
 }
 
 /* ------------------------------------------------------------------ wiring */
@@ -1012,8 +1004,10 @@ function init() {
     lastW = innerWidth; drawStage(show.grid, show.filled);
   });
   renderGrid();
+  window.MegaFlagPage = { core, DB, opt, h, $, esc, canvas, name, flagImg, srcOf, fileOf, setCodes, scoreOf,
+    adjacency, scoreTableOf, loadProfiles, profileOf, stripCanvas, pairView, showTip, hideTip, getRun: () => run };
   startIntro();         // the flags slide by until a mega flag is made
-  setStatus("Every flag, in the order of its colours. Press <b>Make a mega flag</b> to tile them so that touching edges match.");
+  setStatus("");
 }
 function fillStarts() {
   const sel = $("#start"), keep = opt.start;

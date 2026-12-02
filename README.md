@@ -1,40 +1,63 @@
 # Mega Flag
 
-The world's flags, tiled on a grid so that every pair of touching flags has matching edges. How big can it get?
+The world's flags tiled on a grid so that every pair of touching flags has matching edges. How big can it get?
 
-Open the page and every flag slides by on five rows, in the order of its colours, until you make a mega flag. Under it, one big **Make a mega flag** button makes another; **Settings**, below the button, has which flags to use (countries and territories by default), the size (5 × 5) or no size limit, the match threshold (70%), how long to search, a fixed start flag, a view of the search at work, and the made-up flags for the gaps. When the search stops before the time is up, no bigger mega flag exists for those settings. Click any cell of the mega flag to place, replace or remove a flag, or to pin the one there (flags are offered best match first); pinned flags (blue dot) stay where they are when you make a new mega flag, and the search fills the rest around them. **Clear the grid** starts from an empty grid. **Fill the gaps** fills empty cells with flags already in the mega flag where one fits, then with made-up flags (stripes, crosses, triangles, blocks) drawn to match their neighbours. Below the mega flag, **Explore the flags** shows which flags can sit next to each flag, with their match scores, and compares the colours of any two touching sides.
-
-## Run it
-
-- **Online**: on GitHub Pages (Settings → Pages → deploy from the main branch, root folder).
-- **Locally**: `python -m http.server` in this folder, then open http://localhost:8000. Opening `index.html` straight from disk also works.
-
-It is a static site: no build step, no dependencies.
+**[▶ Try it online](https://louismayonove.github.io/Mega-Flag/)**
 
 ## How it works
 
-1. **Tiles**: each flag is brought to a 3:2 tile (tools/refit.py widens or narrows only plain background so emblems keep their shape, and stretches flags with a pattern across them, such as Qatar or the Union Jack).
-2. **Sides**: each side is stored as 40 real colours at two depths just inside the border (data/profiles.js, from tools/edge_profiles.py).
-3. **Match scores**: core.sideScore scores two touching sides from 0 to 1 by perceptual colour distance (OKLab, lightness weighted less than hue), comparing each colour with the closest one up to 5% along the side, then taking points off where the stripes do not line up, and weighting the corners less; a plain side next to a side mixing its colour with one other scores as a gradient. Every pair is scored ahead of time into data/scores.js (`node tools/score_table.js`); `node tools/score_check.js` checks known cases.
-4. **Matching**: two flags can touch where their score reaches the threshold (70% by default). A side that nothing reaches it with takes its best-scoring flags, so every side has a neighbour; those joins are marked in orange.
-5. **Search**: flags placed by hand are kept where they are and the search grows around them; otherwise branch and bound, from every flag in turn, in a random order for each run, on parallel Web Workers. It branches on the most constrained cell, tries the best-scoring flags first, and drops branches that cannot beat the best found so far; among equally big layouts it keeps the one whose joins score best. Flags with exactly the same neighbours are searched as one.
-6. **Gap filling**: first flags already in the mega flag, then made-up designs, drawn from each flag reduced to a palette of up to 7 colours, scored on how well their edges match and how simple they are.
+1. **Tiles.** Every flag is brought to a 3:2 tile. Where its edge is plain background, only the background is widened or narrowed, so emblems keep their shape. Flags with a pattern across them, such as Qatar or the Union Jack, are stretched.
+2. **Sides.** Each side is read as 40 real colours just inside the border, at two depths.
+3. **Scores.** Two touching sides score from 0 to 100% by perceptual colour distance (OKLab, lightness weighted less than hue). Each colour is compared with the closest one up to 5% along the side. Points are then taken off where stripes don't line up and where a shaped flag leaves a hole. The corners count less. A plain side next to a side mixing its colour with one other scores as a gradient.
+4. **Threshold.** Two flags may touch where their score reaches the threshold (70% by default). A side that nothing reaches it with takes its best match, so every flag can be used.
+5. **Search.** Branch and bound from every start flag, on parallel Web Workers. It fills the most constrained cell first, tries the best-scoring flags first, and drops branches that can't beat the best found. Among equally big mega flags, the one whose joins score best wins.
+6. **Layouts.** Layouts are compared by the flags, touching pairs and cells they share. Only layouts different enough from a better one are listed, at most 100.
+7. **Gaps.** Empty cells are filled with flags already in the mega flag where one fits, then with made-up stripes, crosses, triangles or blocks.
 
-## Layout
+The page's own *How it works* section walks through each step with examples and sliders.
+
+## Features
+
+- Every flag slides by in colour order until you make a mega flag
+- Countries, countries and territories, every flag with an emoji, or everything (US states and more)
+- Any grid size, or no size limit
+- Click a cell to place, replace, remove or pin a flag; the next search keeps pinned flags
+- Browse up to 100 different layouts, fill the gaps and download the result as a PNG
+- *Explore the flags*: the best neighbours of any flag on each side, and the two sides' colours compared
+- Watch the search at work, at full speed or step by step
+
+## Run locally
+
+No build step and no dependencies. Serve the folder with any static server:
+
+```sh
+python -m http.server
+```
+
+Then open http://localhost:8000.
+
+## Code overview
 
 ```
-index.html          the page
-css/style.css       styles
-js/core.js          colours, edges, matching and the search (no DOM; also the Web Worker code)
-js/fictional.js     made-up flags for the gaps
-js/app.js           the page's behaviour
-data/db.js          the flags: names, sets, colour edges (for the made-up flags) and a small pixel grid of each
-data/shallow.js     every colour edge read a second time, closer to the border (to spot corner wedges)
-data/scores.js      the match score of every pair of touching sides
-data/profiles.js    the real colours along every side (loaded when Explore compares two sides)
-data/tiles/         flags that are not 3:2, refitted to 3:2
-data/flags/         flag images
-tools/              scripts that rebuild data/ from the flag images
+index.html, css/style.css   page and layout
+js/core.js                  match scores, the search (also runs in Web Workers), layout similarity
+js/app.js                   the page: intro, search runs, editing, Explore
+js/how.js                   the interactive How it works examples
+js/fictional.js             made-up flags for the gaps
+data/db.js                  the flags: names, sets, colour grids
+data/profiles.js            the colours along every side
+data/scores.js              the score of every pair of touching sides
+data/flags/, data/tiles/    flag images, and 3:2 tiles of the flags that are not 3:2
+tools/                      scripts that rebuild data/ from the flag images
 ```
 
-Flag images: [flagcdn.com](https://flagcdn.com) (lipis/flag-icons) and Wikimedia Commons.
+After changing the scoring in `js/core.js`, rebuild the scores and check known cases:
+
+```sh
+node tools/score_table.js
+node tools/score_check.js
+```
+
+## License
+
+[MIT](LICENSE). Flag images come from [flagcdn.com](https://flagcdn.com) ([lipis/flag-icons](https://github.com/lipis/flag-icons), MIT) and Wikimedia Commons.

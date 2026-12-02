@@ -1175,19 +1175,21 @@ function MegaFlagCore() {
   }
   /**
    * How well side A (its readings at both depths) matches side B, the side of the other flag
-   * that touches it: { score, agree, gradient, depths: [ia, ib] }. Every pair of depths is tried
+   * that touches it: { score, agree, colour, shift, gradient, depths: [ia, ib] } (agree = colour
+   * agreement minus the stripe shift penalty). Every pair of depths is tried
    * and the best kept, so an ornament just inside the border (Kazakhstan) does not count.
    */
   function sideScore(A, B) {
     const kL = SCORE.lightness;
-    let best = { score: 0, agree: 0, gradient: 0, depths: [0, 0] };
+    let best = null;
     for (let ia = 0; ia < A.length; ia++) for (let ib = 0; ib < B.length; ib++) {
-      const agree = Math.max(0, agreement(A[ia], B[ib], kL) - SCORE.shift * stripeShift(A[ia], B[ib]));
+      const colour = agreement(A[ia], B[ib], kL), shift = SCORE.shift * stripeShift(A[ia], B[ib]);
+      const agree = Math.max(0, colour - shift);
       const gradient = Math.max(gradientScore(A[ia], B[ib]), gradientScore(B[ib], A[ia]));
       const score = Math.max(agree, gradient);
-      if (score > best.score) best = { score, agree, gradient, depths: [ia, ib] };
+      if (!best || score > best.score) best = { score, agree, colour, shift, gradient, depths: [ia, ib] };
     }
-    return best;
+    return best || { score: 0, agree: 0, colour: 0, shift: 0, gradient: 0, depths: [0, 0] };
   }
   /**
    * Every score between the flags `codes`, from `profileOf(code, side)` (decoded readings):

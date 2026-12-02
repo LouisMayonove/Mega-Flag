@@ -35,7 +35,7 @@
     <button class="btn" id="clear" type="button">Clear the grid</button>
     <button class="btn download" id="png" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Download Mega-Flag</button>
   </div>
-  <p class="hint" id="hint" hidden>Click a flag or an empty cell to change it. Flags you place are pinned (blue dot) and stay where they are when you make a new mega flag.</p>
+  <p class="hint" id="hint" hidden>Click a cell to change it. Placed flags are pinned (blue dot) and kept by the next search.</p>
 
   <div class="picker" id="picker" hidden role="dialog" aria-label="Choose a flag"></div>
 
@@ -54,14 +54,13 @@
           <select id="set"></select></label>
         <label id="size-field">Size (rows × columns)
           <span class="size"><input type="number" id="rows" min="2" max="30" value="5" aria-label="rows"> × <input type="number" id="cols" min="2" max="30" value="5" aria-label="columns"></span></label>
-        <label class="check"><input type="checkbox" id="nolimit"> No size limit: it may grow in any direction</label>
-        <label class="check"><input type="checkbox" id="marks"> Dashed marks on weak joins and filled-in gaps</label>
+        <label class="check"><input type="checkbox" id="nolimit"> No size limit</label>
+        <label class="check"><input type="checkbox" id="marks"> Mark weak joins and filled gaps</label>
       </fieldset>
       <fieldset class="wide">
         <legend>Matching</legend>
-        <label class="threshold-field">Match threshold: how well touching sides must match <b id="threshold-value"></b>
+        <label class="threshold-field">Match threshold <b id="threshold-value"></b>
           <span class="range"><span>loose</span><input type="range" id="threshold" min="50" max="99" step="1" value="70"><span>strict</span></span>
-          <small>The search prefers the best-matching flags. A side that nothing reaches the threshold with takes its best match; such joins are marked in orange.</small>
           <span id="threshold-preview"></span></label>
       </fieldset>
       <fieldset>
@@ -75,20 +74,19 @@
           </select></label>
         <label>Start from
           <select id="start"><option value="">every flag (best)</option></select></label>
-        <label>Watch the search at work
+        <label>Watch the search
           <select id="watch-on">
             <option value="off">off</option>
-            <option value="0">on, full speed</option>
-            <option value="30">on, slowed down</option>
-            <option value="300">on, step by step</option>
-          </select>
-          <small>Shows the flags it is trying (the start flag is outlined), the free cells with how many flags fit there, and cells ruled out.</small></label>
+            <option value="0">full speed</option>
+            <option value="30">slowed down</option>
+            <option value="300">step by step</option>
+          </select></label>
       </fieldset>
       <fieldset>
         <legend>Filling the gaps</legend>
         <label>Made-up flags
           <span class="range"><span>accurate</span><input type="range" id="simplicity" min="0" max="1" step="0.05" value="0.3"><span>simple</span></span></label>
-        <label class="check"><input type="checkbox" id="cantons" checked> Made-up flags may have a Union Jack in a corner</label>
+        <label class="check"><input type="checkbox" id="cantons" checked> Allow a Union Jack canton</label>
       </fieldset>
     </form>
   </details>
@@ -97,7 +95,7 @@
 
 <section class="explore" id="explore">
   <h2>Explore the flags</h2>
-  <p class="lead">Click a flag to see how its edges are read and which flags can sit next to it.</p>
+  <p class="lead">Click a flag to see what can sit next to it.</p>
   <div class="explore-bar">
     <input type="search" id="filter" placeholder="Find a flag…" aria-label="Find a flag">
     <span class="muted" id="count"></span>
@@ -108,14 +106,49 @@
 
 <section class="how" id="how">
   <h2>How it works</h2>
-  <ol>
-    <li><b>Tiles.</b> Every flag is brought to the same 3:2 tile. Where a flag has plain background, only that background is widened or narrowed, so emblems such as Switzerland's cross keep their real shape; flags with a pattern across them, such as Qatar's zigzag or the Union Jack, are stretched.</li>
-    <li><b>Sides.</b> Each side is read as 40 colours just inside the border, at two depths.</li>
-    <li><b>Matching.</b> Two touching sides get a score: how close their colours are, point by point, and whether their stripes line up (the corners count less). A plain side next to a side mixing its colour with one other scores like a gradient. Flags can touch where the score reaches the threshold; a side that nothing reaches it with takes its best match. Lightness counts less than hue, so light blue goes with blue and maroon with red.</li>
-    <li><b>Search.</b> Starting from each flag in turn, the search adds flags next to the ones already placed, each matching <i>every</i> neighbour, best scores first, and keeps the biggest result (and, among equally big ones, the one whose joins score best). It skips any branch that cannot beat the best found so far. When it finishes before the time is up, no bigger mega flag exists.</li>
-    <li><b>By hand.</b> Click any cell of the mega flag to place, replace or remove a flag, or to pin the one there; flags are offered best match first, and joins below the threshold are marked in orange. Pinned flags stay where they are when you make a new mega flag: the search fills the rest around them.</li>
-    <li><b>Filling the gaps.</b> Gaps are filled first with flags already in the mega flag, where one fits, then with made-up flags: stripes, crosses, triangles or blocks drawn to match their neighbours.</li>
-  </ol>
+  <p class="lead">A mega flag is a grid of real flags where every pair of touching sides matches. Each step below has an example to play with.</p>
+
+  <div class="step">
+    <h3><span>1</span>One tile for every flag</h3>
+    <p>Flags come in many proportions, from Switzerland's square to Qatar's 11:28. Every flag is brought to the same 3:2 tile. Where the edge of a flag is plain background, only that background is widened or narrowed, so emblems keep their real shape; a flag with a pattern running across it (Qatar's zigzag, the Union Jack) is stretched as a whole.</p>
+    <div class="demo" id="demo-tiles"></div>
+  </div>
+
+  <div class="step">
+    <h3><span>2</span>Reading the sides</h3>
+    <p>Only the sides matter for matching. Each side is read as 40 colours just inside the border, at two depths, so that a thin border or an ornament right at the edge (Kazakhstan) does not hide the colour behind it.</p>
+    <div class="demo" id="demo-sides"></div>
+  </div>
+
+  <div class="step">
+    <h3><span>3</span>Scoring two sides</h3>
+    <p>Two touching sides get a score from 0 to 100%. Colours are compared point by point in a perceptual colour space, each with the closest colour up to two points along, so a stripe a little off still matches. Points are then taken off for colour changes that do not line up, and the corners count less. A plain side next to a side that mixes its colour with one other (Belarus' ornament, a chequered flag) scores like a gradient. Where one flag has no colour (Nepal's shape), the hole costs points too.</p>
+    <div class="demo" id="demo-score"></div>
+  </div>
+
+  <div class="step">
+    <h3><span>4</span>The threshold</h3>
+    <p>Every pair of sides is scored ahead of time. Two flags may touch where their score reaches the threshold. A side that nothing reaches it with takes its best match instead, so every flag can be used.</p>
+    <div class="demo" id="demo-threshold"></div>
+  </div>
+
+  <div class="step">
+    <h3><span>5</span>The search</h3>
+    <p>Starting from each flag in turn, the search fills the grid one cell at a time, always the cell with the fewest flags that fit, trying the best-scoring flags first. Each flag must match <i>every</i> neighbour already placed. Branches that cannot beat the best mega flag found so far are dropped (branch and bound), and flags with exactly the same neighbours are tried as one. Among equally big mega flags, the one whose joins score best wins. When the search ends before its time is up, no bigger mega flag exists. Flags you pin stay where they are, and the search fills the rest around them.</p>
+    <div class="demo" id="demo-search"></div>
+  </div>
+
+  <div class="step">
+    <h3><span>6</span>Different layouts</h3>
+    <p>A search finds many mega flags with as many flags. Two layouts are compared by the flags they share, the touching pairs they share wherever they sit, and the cells holding the same flag. Only layouts different enough from a better one are listed, at most 100.</p>
+    <div class="demo" id="demo-similar"></div>
+  </div>
+
+  <div class="step">
+    <h3><span>7</span>Filling the gaps</h3>
+    <p>Empty cells are filled first with flags already in the mega flag, where one fits, then with made-up flags: stripes, crosses, triangles or blocks drawn to match their neighbours, as simple as the setting asks.</p>
+  </div>
+
   <p class="muted small">Flag images: flagcdn.com (lipis/flag-icons) and Wikimedia Commons.</p>
 </section>
 
@@ -129,5 +162,6 @@
 <script src="js/core.js"></script>
 <script src="js/fictional.js"></script>
 <script src="js/app.js"></script>
+<script src="js/how.js"></script>
 </body>
 </html>
