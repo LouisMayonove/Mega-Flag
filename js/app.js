@@ -285,7 +285,8 @@ function averageColour(c) {
   }
   return k ? sum.map(v => Math.round(v / k)) : [200, 200, 200];
 }
-/** colourful flags round the colour wheel (red first), then the greyish ones from white to black */
+/** colourful flags round the colour wheel from blue (210°: sky blue included), then the greyish
+ *  ones from white to black */
 function colourOrder(codes) {
   const key = c => {
     const [r, g, b] = intro.colour.get(c).map(v => v / 255);
@@ -293,7 +294,7 @@ function colourOrder(codes) {
     const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
     let hue = 0;
     if (d) hue = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return s < 0.18 || l < 0.12 ? [1, -l] : [0, hue];
+    return s < 0.18 || l < 0.12 ? [1, -l] : [0, (hue - 3.5 + 6) % 6];
   };
   const keys = new Map(codes.map(c => [c, key(c)]));
   return [...codes].sort((a, b) => keys.get(a)[0] - keys.get(b)[0] || keys.get(a)[1] - keys.get(b)[1]);
@@ -329,10 +330,10 @@ function drawIntro(secs) {
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = GAP; ctx.fillRect(0, 0, W, H);
-  // column j holds flags 5j to 5j+4; it starts at the left edge and moves right, the next
-  // column following behind it; the strip loops
+  // column j holds flags 5j to 5j+4. The first (blue) column starts at the right edge and the
+  // strip moves right, each next column following in from the left; the strip loops
   const cols = Math.ceil(order.length / ROWS), total = cols * tw;
-  const shift = (secs * tw * 0.45) % total;
+  const shift = (W + secs * tw * 0.45) % total;
   for (let j = 0; j < cols; j++) {
     let x = ((shift - (j + 1) * tw) % total + total) % total;
     if (x > W) x -= total;
