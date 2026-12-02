@@ -1,0 +1,759 @@
+/* Mega Flag core: a JavaScript port of the Python project
+ *   flag_db.py    colour simplification + edge extraction   (classify, extractFlag)
+ *   adjacency.py  edge matching                              (edgesMatch, buildAdjacency)
+ *   megaflag.py   the search (dfs / bfs / bnb)               (MegaFlagSearch)
+ *
+ * Everything lives inside one function so that it can be turned into a Web
+ * Worker from its own source text (MegaFlagCore.toString()), which also works
+ * when index.html is opened from disk. It has no DOM dependencies.
+ */
+function MegaFlagCore() {
+  "use strict";
+
+  const SIDES = ["top", "right", "bottom", "left"];          // SIDE_ORDER in megaflag.py
+  const OPPOSITE = { top: "bottom", bottom: "top", left: "right", right: "left" };
+  const DIRS = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };  // (dx, dy)
+  const OFFSETS = SIDES.map(s => [DIRS[s][1], DIRS[s][0]]);   // (dy, dx)
+
+  const NAMES = ["red", "orange", "yellow", "green", "blue", "white", "black",
+                 "lightblue", "maroon", "pink", "purple"];
+  const NONE = "none";
+  const NONE_IDX = NAMES.length;
+  const ALL_NAMES = NAMES.concat([NONE]);
+  const STRICTNESS = {
+    loose:  { lightblue: "blue", maroon: "red", pink: "red", purple: "red" },
+    medium: { pink: "red", purple: "red" },
+    strict: {},
+  };
+  const LEVELS = Object.keys(STRICTNESS);
+
+  // Every tunable number of flag_db.py / adjacency.py, with the Python defaults.
+  const DEFAULT_PARAMS = {
+    hueOrange: 15, hueYellow: 42, hueGreen: 72, hueBlue: 170, huePurple: 265, hueRed: 330,
+    lightblueLum: 0.45,   // blue brighter than this luminance -> light blue
+    maroonV: 0.635,       // red darker than this value -> maroon
+    pinkV: 0.75,          // red at least this bright ...
+    pinkS: 0.6,           // ... and less saturated than this -> pink
+    greyS: 0.22,          // saturation below this -> grey (white or black)
+    whiteV: 0.55,         // grey at least this bright -> white
+    blackV: 0.22,         // anything darker than this -> black
+    edgeSamples: 120,     // samples along each edge
+    edgeInset: 0.03,      // sample this far inside the border
+    shapedInset: 0.01,    // inset for non-rectangular flags
+    minRun: 0.035,        // runs shorter than this are noise
+    minPartial: 1 / 3,    // a partly transparent edge must be solid on this much
+    gridH: 24, gridW: 36,
+    tolerance: 0.05,      // BOUNDARY_TOLERANCE of adjacency.py
+  };
+
+  function fold(name, level) {
+    return STRICTNESS[level][name] || name;
+  }
+
+  function foldLut(level) {
+    const lut = new Int8Array(NAMES.length + 1);
+    NAMES.forEach((n, i) => { lut[i] = NAMES.indexOf(fold(n, level)); });
+    lut[NONE_IDX] = NONE_IDX;
+    return lut;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Colour simplification (flag_db.classify, one pixel at a time)     */
+  /* ---------------------------------------------------------------- */
+  const I = Object.fromEntries(NAMES.map((n, i) => [n, i]));
+
+  // float32 arithmetic (Math.fround) like the numpy original, so that colours
+  // sitting exactly on a threshold land on the same side
+  const f = Math.fround;
+  const E6 = f(1e-6);
+  function hsv(r8, g8, b8) {
+    const r = f(r8 / 255), g = f(g8 / 255), b = f(b8 / 255);
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const delta = f(mx - mn);
+    const s = mx > 0 ? f(delta / Math.max(mx, E6)) : 0;
+    const d = Math.max(delta, E6);
+    let h = 0;                                   // later cases win, as in numpy.where
+    if (mx === r) { const q = f(f(g - b) / d); h = f(q - 6 * Math.floor(q / 6)); }
+    if (mx === g) h = f(f(f(b - r) / d) + 2);
+    if (mx === b) h = f(f(f(r - g) / d) + 4);
+    const lum = f(f(f(f(0.2126) * r) + f(f(0.7152) * g)) + f(f(0.0722) * b));
+    return { h: f(h * 60), s, v: mx, lum };
+  }
+
+  function classifyHSV(h, s, v, lum, P) {
+    let idx = I.red;
+    if (h >= f(P.hueOrange) && h < f(P.hueYellow)) idx = I.orange;
+    if (h >= f(P.hueYellow) && h < f(P.hueGreen)) idx = I.yellow;
+    if (h >= f(P.hueGreen) && h < f(P.hueBlue)) idx = I.green;
+    if (h >= f(P.hueBlue) && h < f(P.huePurple)) idx = I.blue;
+    if (h >= f(P.huePurple) && h < f(P.hueRed)) idx = I.purple;
+    if (idx === I.blue && lum > f(P.lightblueLum)) idx = I.lightblue;
+    if (idx === I.red && v < f(P.maroonV)) idx = I.maroon;
+    if (idx === I.red && v >= f(P.pinkV) && s < f(P.pinkS)) idx = I.pink;
+    if (s < f(P.greyS)) idx = v >= f(P.whiteV) ? I.white : I.black;
+    if (v < f(P.blackV)) idx = I.black;
+    return idx;
+  }
+
+  function classify(r, g, b, P) {
+    const c = hsv(r, g, b);
+    return classifyHSV(c.h, c.s, c.v, c.lum, P);
+  }
+
+  /** RGBA pixel array -> Int8Array of palette indices (NONE_IDX if transparent). */
+  function classifyPixels(data, P) {
+    const n = data.length >> 2;
+    const out = new Int8Array(n);
+    const cache = new Map();                     // flags have few distinct colours
+    for (let p = 0, k = 0; p < n; p++, k += 4) {
+      if (data[k + 3] < 128) { out[p] = NONE_IDX; continue; }
+      const key = (data[k] << 16) | (data[k + 1] << 8) | data[k + 2];
+      let c = cache.get(key);
+      if (c === undefined) { c = classify(data[k], data[k + 1], data[k + 2], P); cache.set(key, c); }
+      out[p] = c;
+    }
+    return out;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Edge extraction (flag_db.to_runs / finish_edge / analyse)         */
+  /* ---------------------------------------------------------------- */
+  function toRuns(samples, minRun) {
+    const n = samples.length;
+    let runs = [];
+    for (const s of samples) {
+      if (runs.length && runs[runs.length - 1][0] === s) runs[runs.length - 1][1] += 1;
+      else runs.push([s, 1]);
+    }
+    const mergeSame = () => {
+      const out = [];
+      for (const run of runs) {
+        if (out.length && out[out.length - 1][0] === run[0]) out[out.length - 1][1] += run[1];
+        else out.push(run);
+      }
+      return out;
+    };
+    const minLen = minRun * n;
+    while (runs.length > 1) {
+      let i = 0;
+      for (let k = 1; k < runs.length; k++) if (runs[k][1] < runs[i][1]) i = k;
+      if (runs[i][1] >= minLen) break;
+      let j;
+      if (i === 0) j = 1;
+      else if (i === runs.length - 1) j = i - 1;
+      else j = runs[i - 1][1] >= runs[i + 1][1] ? i - 1 : i + 1;
+      runs[j][1] += runs[i][1];
+      runs.splice(i, 1);
+      runs = mergeSame();
+    }
+    const out = [];
+    let pos = 0;
+    for (const [idx, len] of runs) {
+      out.push([ALL_NAMES[idx], Math.round(pos / n * 1000) / 1000, Math.round((pos + len) / n * 1000) / 1000]);
+      pos += len;
+    }
+    return out;
+  }
+
+  function finishEdge(runs, minPartial) {
+    const colours = runs.map(r => r[0]);
+    const k = colours.indexOf(NONE);
+    if (k < 0) return runs;
+    if (colours[0] === NONE || k !== colours.length - 1) return null;
+    if (runs[runs.length - 1][1] < minPartial) return null;
+    return runs.slice(0, -1);
+  }
+
+  /** Where the edge samples are taken, in canvas pixels: {side: [[x, y], ...]}. */
+  function edgeSamplePoints(w, h, shaped, P) {
+    const N = P.edgeSamples;
+    const inset = shaped ? P.shapedInset : P.edgeInset;
+    const ix = Math.trunc(inset * w), iy = Math.trunc(inset * h);
+    const pts = { top: [], bottom: [], left: [], right: [] };
+    for (let k = 0; k < N; k++) {
+      const t = (k + 0.5) / N;
+      const x = Math.min(Math.max(Math.trunc(t * w), 0), w - 1);
+      const y = Math.min(Math.max(Math.trunc(t * h), 0), h - 1);
+      pts.top.push([x, iy]);
+      pts.bottom.push([x, h - 1 - iy]);
+      pts.left.push([ix, y]);
+      pts.right.push([w - 1 - ix, y]);
+    }
+    return pts;
+  }
+
+  /** cls: classified pixels of the fitted w x h canvas (see classifyPixels). */
+  function extractFlag(cls, w, h, shaped, P) {
+    const pts = edgeSamplePoints(w, h, shaped, P);
+    const edges = {};
+    for (const level of LEVELS) {
+      const lut = foldLut(level);
+      edges[level] = {};
+      for (const side of ["top", "bottom", "left", "right"]) {
+        const samples = pts[side].map(([x, y]) => lut[cls[y * w + x]]);
+        edges[level][side] = finishEdge(toRuns(samples, P.minRun), P.minPartial);
+      }
+    }
+    const counts = new Float64Array(NAMES.length);
+    let opaque = 0;
+    for (let p = 0; p < cls.length; p++) if (cls[p] !== NONE_IDX) { counts[cls[p]]++; opaque++; }
+    const colors = {};
+    NAMES.forEach((n, i) => {
+      const c = counts[i] / Math.max(opaque, 1);
+      if (c >= 0.005) colors[n] = Math.round(c * 1000) / 1000;
+    });
+    const LETTER = "ROYGBWKLMPV.";
+    const grid = [];
+    for (let gy = 0; gy < P.gridH; gy++) {
+      const y = Math.min(Math.trunc((gy + 0.5) / P.gridH * h), h - 1);
+      let row = "";
+      for (let gx = 0; gx < P.gridW; gx++) {
+        const x = Math.min(Math.trunc((gx + 0.5) / P.gridW * w), w - 1);
+        row += LETTER[cls[y * w + x]];
+      }
+      grid.push(row);
+    }
+    return { colors, edges, grid };
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Edge matching (adjacency.py)                                      */
+  /* ---------------------------------------------------------------- */
+  function crop(runs, end, tol) {
+    const out = runs.filter(([, s]) => s < end - 1e-9).map(([c, s, e]) => [c, s, Math.min(e, end)]);
+    if (out.length > 1 && out[out.length - 1][2] - out[out.length - 1][1] < tol) {
+      out.pop();
+      out[out.length - 1][2] = end;
+    }
+    return out;
+  }
+
+  function edgesMatch(a, b, tol) {
+    if (a == null || b == null) return false;
+    const end = Math.min(a[a.length - 1][2], b[b.length - 1][2]);
+    if (end < 1.0) { a = crop(a, end, tol); b = crop(b, end, tol); }
+    if (a.length !== b.length) return false;
+    for (let k = 0; k < a.length; k++) {
+      if (a[k][0] !== b[k][0] || Math.abs(a[k][2] - b[k][2]) > tol) return false;
+    }
+    return true;
+  }
+
+  /** edgesOf(code) -> {top, right, bottom, left} runs at the wanted strictness. */
+  function buildAdjacency(codes, edgesOf, tol, allowSelf) {
+    const adj = {};
+    for (const a of codes) {
+      adj[a] = { top: [], right: [], bottom: [], left: [] };
+      const ea = edgesOf(a);
+      for (const side of SIDES) {
+        const mine = ea[side], other = OPPOSITE[side];
+        if (mine == null) continue;
+        for (const b of codes) {
+          if (a === b && !allowSelf) continue;
+          if (edgesMatch(mine, edgesOf(b)[other], tol)) adj[a][side].push(b);
+        }
+      }
+    }
+    return adj;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Bitsets (Python ints as bitmasks -> Uint32Array)                  */
+  /* ---------------------------------------------------------------- */
+  function popcount32(x) {
+    x -= (x >>> 1) & 0x55555555;
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+    return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+  }
+  function bsCount(a, notB) {
+    let c = 0;
+    for (let w = 0; w < a.length; w++) c += popcount32(notB ? (a[w] & ~notB[w]) : a[w]);
+    return c;
+  }
+  function bsBits(a, notB) {          // set bits in ascending order
+    const out = [];
+    for (let w = 0; w < a.length; w++) {
+      let x = notB ? (a[w] & ~notB[w]) >>> 0 : a[w];
+      while (x) {
+        const low = x & -x;
+        out.push(w * 32 + 31 - Math.clz32(low));
+        x = (x ^ low) >>> 0;
+      }
+    }
+    return out;
+  }
+  function bsAnd(a, b) {
+    const out = new Uint32Array(a.length);
+    for (let w = 0; w < a.length; w++) out[w] = a[w] & b[w];
+    return out;
+  }
+  function bsHas(a, i) { return (a[i >> 5] >>> (i & 31)) & 1; }
+  function bsWith(a, i) { const o = a.slice(); o[i >> 5] |= 1 << (i & 31); return o; }
+
+  /* ---------------------------------------------------------------- */
+  /* Search (megaflag.py)                                              */
+  /* ---------------------------------------------------------------- */
+  // cells are integer keys: row-major order == numeric order
+  const OFF = 1 << 12, STRIDE = 1 << 13;
+  const cellKey = (y, x) => (y + OFF) * STRIDE + (x + OFF);
+  const cellY = k => Math.floor(k / STRIDE) - OFF;
+  const cellX = k => (k % STRIDE) - OFF;
+  const DEAD = -1;
+
+  // State hashing: s = sum(zflag[i] * hx^x * hy^y) mod p, twice (two ~2^26 primes,
+  // so products stay exact in doubles). Shift invariant, as in megaflag.py.
+  function isPrime(n) {
+    if (n < 2) return false;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) return false;
+    return true;
+  }
+  const P1 = (() => { let p = (1 << 26) - 1; while (!isPrime(p)) p--; return p; })();
+  const P2 = (() => { let p = P1 - 1; while (!isPrime(p)) p--; return p; })();
+  const mulmod = (a, b, p) => (a * b) % p;
+  function powmod(b, e, p) {
+    let r = 1; b %= p;
+    while (e > 0) { if (e & 1) r = mulmod(r, b, p); b = mulmod(b, b, p); e = Math.floor(e / 2); }
+    return r;
+  }
+  function rng(seed) {                 // mulberry32
+    return () => {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const DEFAULT_CONFIG = {
+    mode: "rect", search: "dfs", reuse_flags: false, max_states: 200000, time_limit: null,
+    max_flags: null, max_rows: null, max_cols: null, starts: null, prune: true, group_flags: true,
+  };
+
+  class MegaFlagSearch {
+    /** adj: {code: {top, right, bottom, left}} already restricted to the flag set. */
+    constructor(cfg, adj) {
+      cfg = Object.assign({}, DEFAULT_CONFIG, cfg);
+      if (!["rect", "center"].includes(cfg.mode)) throw new Error("mode must be 'rect' or 'center'");
+      if (!["dfs", "bfs", "bnb"].includes(cfg.search)) throw new Error("search must be 'dfs', 'bfs' or 'bnb'");
+      if (cfg.mode === "rect") { cfg.max_rows = cfg.max_rows || 5; cfg.max_cols = cfg.max_cols || 5; }
+      this.cfg = cfg;
+      this.codes = Object.keys(adj).sort();
+      const n = this.codes.length;
+      this.W = Math.max(1, Math.ceil(n / 32));
+      const index = new Map(this.codes.map((c, i) => [c, i]));
+      const mask = list => {
+        const m = new Uint32Array(this.W);
+        for (const o of list) { const i = index.get(o); if (i !== undefined) m[i >> 5] |= 1 << (i & 31); }
+        return m;
+      };
+      this.adjmask = this.codes.map(c => SIDES.map(s => mask(adj[c][s])));
+      const r = rng(0x5EED);
+      const rnd = p => 1 + Math.floor(r() * (p - 1));
+      this.z1 = this.codes.map(() => rnd(P1));
+      this.z2 = this.codes.map(() => rnd(P2));
+      this.hx1 = 1 + rnd(P1 - 1); this.hy1 = 1 + rnd(P1 - 1);
+      this.hx2 = 1 + rnd(P2 - 1); this.hy2 = 1 + rnd(P2 - 1);
+      this.inv = { hx1: powmod(this.hx1, P1 - 2, P1), hy1: powmod(this.hy1, P1 - 2, P1),
+                   hx2: powmod(this.hx2, P2 - 2, P2), hy2: powmod(this.hy2, P2 - 2, P2) };
+      this.powCache = new Map();
+      this.seqBest = 0;
+      this.externalBest = 0;     // best found by other workers (bnb pruning)
+      this.onBest = null;
+      // interchangeable flags (bnb): identical neighbour lists on every side
+      if (cfg.search === "bnb" && cfg.group_flags) {
+        const groups = new Map();
+        for (const c of this.codes) {
+          const sig = SIDES.map(s => [...new Set(adj[c][s])].sort().join(",")).join("|");
+          if (!groups.has(sig)) groups.set(sig, []);
+          groups.get(sig).push(c);
+        }
+        this.types = [...groups.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+      } else {
+        this.types = this.codes.map(c => [c]);
+      }
+      this.typeOf = new Map();
+      this.types.forEach((g, t) => g.forEach(c => this.typeOf.set(c, t)));
+      this.TW = Math.max(1, Math.ceil(this.types.length / 32));
+      this.tmask = this.types.map(g => SIDES.map(s => {
+        const m = new Uint32Array(this.TW);
+        for (const o of adj[g[0]][s]) { const t = this.typeOf.get(o); if (t !== undefined) m[t >> 5] |= 1 << (t & 31); }
+        return m;
+      }));
+      this.tcap = this.types.map(g => g.length);
+      this.trace = null;        // array of snapshots when animating
+      this.traceLimit = 0;
+    }
+
+    defaultStarts() { return this.types.map(g => g[0]); }
+
+    // hx^x * hy^y mod p for both primes, x / y may be negative
+    _pos(x, y) {
+      const k = cellKey(y, x);
+      let v = this.powCache.get(k);
+      if (v === undefined) {
+        const p1 = mulmod(x >= 0 ? powmod(this.hx1, x, P1) : powmod(this.inv.hx1, -x, P1),
+                          y >= 0 ? powmod(this.hy1, y, P1) : powmod(this.inv.hy1, -y, P1), P1);
+        const p2 = mulmod(x >= 0 ? powmod(this.hx2, x, P2) : powmod(this.inv.hx2, -x, P2),
+                          y >= 0 ? powmod(this.hy2, y, P2) : powmod(this.inv.hy2, -y, P2), P2);
+        v = [p1, p2];
+        this.powCache.set(k, v);
+      }
+      return v;
+    }
+
+    globalBest() { return Math.max(this.seqBest, this.externalBest); }
+    _publishBest(score) {
+      if (score > this.seqBest) { this.seqBest = score; if (this.onBest) this.onBest(score); }
+    }
+
+    searchFrom(start) {
+      if (!this.typeOf.has(start)) throw new Error(`start flag '${start}' is not in the flag set`);
+      const t0 = Date.now();
+      const res = this.cfg.search === "bnb" ? this._searchBnb(start) : this._searchFrontier(start);
+      res.ms = Date.now() - t0;
+      return res;
+    }
+
+    _result(score, placements, start, states, complete) {
+      let rows, cols;
+      if (this.cfg.mode === "rect") { rows = this.cfg.max_rows; cols = this.cfg.max_cols; }
+      else {
+        const xs = placements.map(p => p[0]), ys = placements.map(p => p[1]);
+        rows = Math.max(...ys) - Math.min(...ys) + 1; cols = Math.max(...xs) - Math.min(...xs) + 1;
+      }
+      return { score, placements, start, states, complete, rows, cols };
+    }
+
+    /* ---------------- frontier search (dfs / bfs) ---------------- */
+    _addNeighbours(placed, open, y, x, i) {
+      const rect = this.cfg.mode === "rect";
+      const rows = this.cfg.max_rows, cols = this.cfg.max_cols;
+      const masks = this.adjmask[i];
+      for (let d = 0; d < 4; d++) {
+        const ny = y + OFFSETS[d][0], nx = x + OFFSETS[d][1];
+        const cell = cellKey(ny, nx);
+        if (placed.has(cell)) continue;
+        if (rect && !(ny >= 0 && ny < rows && nx >= 0 && nx < cols)) continue;
+        const prev = open.get(cell);
+        open.set(cell, prev === undefined ? masks[d] : bsAnd(prev, masks[d]));
+      }
+    }
+
+    _root(i) {
+      const n = { placed: new Map([[cellKey(0, 0), i]]), open: new Map(), size: 1,
+                  used: bsWith(new Uint32Array(this.W), i), minx: 0, maxx: 0, miny: 0, maxy: 0,
+                  s1: this.z1[i], s2: this.z2[i] };
+      this._addNeighbours(n.placed, n.open, 0, 0, i);
+      return n;
+    }
+
+    _child(c) {
+      const parent = c.parent, y = cellY(c.cell), x = cellX(c.cell);
+      const n = { placed: new Map(parent.placed), open: new Map(parent.open), size: parent.size + 1,
+                  used: bsWith(parent.used, c.i),
+                  minx: Math.min(parent.minx, x), maxx: Math.max(parent.maxx, x),
+                  miny: Math.min(parent.miny, y), maxy: Math.max(parent.maxy, y), s1: c.s1, s2: c.s2 };
+      n.placed.set(c.cell, c.i);
+      n.open.delete(c.cell);
+      this._addNeighbours(n.placed, n.open, y, x, c.i);
+      return n;
+    }
+
+    _placements(placed, extraCell, extraI) {
+      const items = [];
+      for (const [k, i] of placed) if (i !== DEAD) items.push([cellX(k), cellY(k), this.codes[i]]);
+      if (extraCell !== undefined) items.push([cellX(extraCell), cellY(extraCell), this.codes[extraI]]);
+      const mx = Math.min(...items.map(p => p[0])), my = Math.min(...items.map(p => p[1]));
+      return items.map(([x, y, c]) => [x - mx, y - my, c]);
+    }
+
+    _searchFrontier(start) {
+      const cfg = this.cfg;
+      const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
+      const rect = cfg.mode === "rect";
+      const maxCols = rect ? null : cfg.max_cols, maxRows = rect ? null : cfg.max_rows;
+      const dfs = cfg.search === "dfs";
+      const root = this._root(this.codes.indexOf(start));
+      const seen = new Set([root.s1 * P2 + root.s2]);
+      const frontier = [root];
+      let head = 0;                                  // bfs queue head
+      let best = { score: 1, placements: this._placements(root.placed) };
+      let complete = true, steps = 0;
+      const trace = this.trace;
+
+      while (dfs ? frontier.length : head < frontier.length) {
+        if (cfg.max_states != null && seen.size >= cfg.max_states) { complete = false; break; }
+        if (deadline !== null && (steps & 255) === 0 && Date.now() > deadline) { complete = false; break; }
+        if (trace && trace.length >= this.traceLimit) { complete = false; break; }
+        steps++;
+        let item;
+        if (dfs) item = frontier.pop();
+        else { item = frontier[head]; frontier[head++] = undefined; }
+        if (head > 65536 && head * 2 > frontier.length) { frontier.splice(0, head); head = 0; }
+        const node = item.parent ? this._child(item) : item;
+        const size = node.size + 1;
+        if (cfg.max_flags != null && size > cfg.max_flags) {
+          if (trace) this._traceFrontier(node, null, 0, frontier.length - head, seen.size, best.score);
+          continue;
+        }
+        const blocked = cfg.reuse_flags ? null : node.used;
+        const placed = node.placed, open = node.open;
+        const children = [];
+        const cells = [...open.keys()].sort((a, b) => a - b);
+        for (const cell of cells) {
+          const cy = cellY(cell), cx = cellX(cell);
+          const bits = bsBits(open.get(cell), blocked);
+          const minx = Math.min(node.minx, cx), miny = Math.min(node.miny, cy);
+          if (!bits.length
+              || (maxCols != null && Math.max(node.maxx, cx) - minx >= maxCols)
+              || (maxRows != null && Math.max(node.maxy, cy) - miny >= maxRows)) {
+            open.delete(cell);
+            placed.set(cell, DEAD);
+            continue;
+          }
+          const [pos1, pos2] = this._pos(cx, cy);
+          const [norm1, norm2] = this._pos(-minx, -miny);
+          for (const i of bits) {
+            const s1 = (node.s1 + mulmod(this.z1[i], pos1, P1)) % P1;
+            const s2 = (node.s2 + mulmod(this.z2[i], pos2, P2)) % P2;
+            const key = mulmod(s1, norm1, P1) * P2 + mulmod(s2, norm2, P2);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            children.push({ parent: node, cell, i, s1, s2 });
+            if (size > best.score) best = { score: size, placements: this._placements(placed, cell, i) };
+          }
+        }
+        if (dfs) for (let k = children.length - 1; k >= 0; k--) frontier.push(children[k]);
+        else for (const c of children) frontier.push(c);
+        if (trace) this._traceFrontier(node, blocked, children.length, frontier.length - head, seen.size, best.score);
+      }
+      return this._result(best.score, best.placements, start, seen.size, complete);
+    }
+
+    _traceFrontier(node, blocked, nChildren, frontierSize, seenSize, bestScore) {
+      const placed = [], dead = [], open = [];
+      for (const [k, i] of node.placed) {
+        if (i === DEAD) dead.push([cellX(k), cellY(k)]);
+        else placed.push([cellX(k), cellY(k), this.codes[i]]);
+      }
+      for (const [k, m] of node.open) open.push([cellX(k), cellY(k), bsCount(m, blocked)]);
+      this.trace.push({ placed, dead, open, size: node.size, children: nChildren,
+                        frontier: frontierSize, states: seenSize, best: bestScore });
+    }
+
+    /* ---------------- branch and bound (bnb) ---------------- */
+    _upperBound(nExcluded) {
+      const cfg = this.cfg;
+      let bound = Infinity;
+      if (cfg.mode === "rect") bound = cfg.max_rows * cfg.max_cols - nExcluded;
+      else if (cfg.max_rows != null && cfg.max_cols != null) bound = cfg.max_rows * cfg.max_cols;
+      if (cfg.max_flags != null) bound = Math.min(bound, cfg.max_flags);
+      if (!cfg.reuse_flags) bound = Math.min(bound, this.codes.length);
+      return bound;
+    }
+
+    _searchBnb(start) {
+      const cfg = this.cfg, self = this;
+      const rect = cfg.mode === "rect";
+      const rows = cfg.max_rows, cols = cfg.max_cols;
+      const boxCols = rect ? null : cfg.max_cols, boxRows = rect ? null : cfg.max_rows;
+      const reuse = cfg.reuse_flags, prune = cfg.prune;
+      const tmask = this.tmask, tcap = this.tcap, TW = this.TW;
+      const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
+      const maxStates = cfg.max_states;
+      const trace = this.trace;
+
+      const placed = new Map();      // cell -> type
+      const open = new Map();        // untried cell -> candidate type mask
+      const excluded = new Set();    // cells ruled out in this branch
+      const bbox = [0, 0, 0, 0];     // miny, maxy, minx, maxx
+      const counts = new Int32Array(this.types.length);
+      const full = new Uint32Array(TW);   // types with no flag left
+      const zero = new Uint32Array(TW);
+
+      function place(cell, t) {
+        const y = cellY(cell), x = cellX(cell);
+        placed.set(cell, t);
+        const undo = [];
+        const masks = tmask[t];
+        for (let d = 0; d < 4; d++) {
+          const ny = y + OFFSETS[d][0], nx = x + OFFSETS[d][1];
+          const nb = cellKey(ny, nx);
+          if (placed.has(nb) || excluded.has(nb)) continue;
+          if (rect && !(ny >= 0 && ny < rows && nx >= 0 && nx < cols)) continue;
+          const prev = open.get(nb);
+          undo.push([nb, prev]);
+          open.set(nb, prev === undefined ? masks[d] : bsAnd(prev, masks[d]));
+        }
+        return undo;
+      }
+      function unplace(cell, undo) {
+        placed.delete(cell);
+        for (let k = undo.length - 1; k >= 0; k--) {
+          const [nb, prev] = undo[k];
+          if (prev === undefined) open.delete(nb); else open.set(nb, prev);
+        }
+      }
+      function fits(cell) {
+        if (boxCols == null && boxRows == null) return true;
+        const y = cellY(cell), x = cellX(cell);
+        if (boxCols != null && Math.max(bbox[3], x) - Math.min(bbox[2], x) >= boxCols) return false;
+        if (boxRows != null && Math.max(bbox[1], y) - Math.min(bbox[0], y) >= boxRows) return false;
+        return true;
+      }
+      function snapshot(size, bestScore) {
+        const pl = [], ex = [], op = [];
+        for (const [k, t] of placed) pl.push([cellX(k), cellY(k), self.types[t][0]]);
+        for (const k of excluded) ex.push([cellX(k), cellY(k)]);
+        const blocked = reuse ? null : full;
+        for (const [k, m] of open) op.push([cellX(k), cellY(k), fits(k) ? bsCount(m, blocked) : 0]);
+        trace.push({ placed: pl, dead: ex, open: op, size, children: 0, frontier: 0, states: nodes, best: bestScore });
+      }
+
+      const t0 = this.typeOf.get(start);
+      place(cellKey(0, 0), t0);
+      counts[t0] = 1;
+      if (tcap[t0] === 1) full[t0 >> 5] |= 1 << (t0 & 31);
+      let bestScore = 1, bestPlaced = new Map(placed);
+      this._publishBest(1);
+      let nodes = 1, stopped = false;
+      if (trace) snapshot(1, 1);
+
+      function rec(size) {
+        if (cfg.max_flags != null && size >= cfg.max_flags) return;
+        const ruledOut = [];
+        const blocked = reuse ? zero : full.slice();
+        while (open.size && !stopped) {
+          if (prune) {
+            const bound = self._upperBound(excluded.size);
+            if (bound <= bestScore || bound < self.globalBest()) break;
+          }
+          let pick = null, pickCount = 0;
+          const dead = [];
+          for (const [cell, m] of open) {
+            const count = fits(cell) ? bsCount(m, blocked) : 0;
+            if (count === 0) dead.push(cell);
+            else if (pick === null || count < pickCount || (count === pickCount && cell < pick)) {
+              pick = cell; pickCount = count;
+            }
+          }
+          for (const cell of dead) {
+            ruledOut.push([cell, open.get(cell)]);
+            open.delete(cell);
+            excluded.add(cell);
+          }
+          if (pick === null) continue;
+
+          const mask = open.get(pick);
+          open.delete(pick);
+          const cands = bsBits(mask, blocked);
+          const y = cellY(pick), x = cellX(pick);
+          const savedBbox = bbox.slice();
+          bbox[0] = Math.min(bbox[0], y); bbox[1] = Math.max(bbox[1], y);
+          bbox[2] = Math.min(bbox[2], x); bbox[3] = Math.max(bbox[3], x);
+          for (const t of cands) {
+            if (stopped) break;
+            const undo = place(pick, t);
+            counts[t] += 1;
+            const wasFull = (full[t >> 5] >>> (t & 31)) & 1;
+            if (counts[t] === tcap[t]) full[t >> 5] |= 1 << (t & 31);
+            nodes += 1;
+            if (size + 1 > bestScore) {
+              bestScore = size + 1; bestPlaced = new Map(placed);
+              self._publishBest(size + 1);
+            }
+            if (trace) snapshot(size + 1, bestScore);
+            if ((maxStates != null && nodes >= maxStates)
+                || (deadline !== null && (nodes & 255) === 0 && Date.now() > deadline)
+                || (trace && trace.length >= self.traceLimit)) {
+              stopped = true;
+            } else {
+              rec(size + 1);
+            }
+            if (!wasFull) full[t >> 5] &= ~(1 << (t & 31));
+            counts[t] -= 1;
+            unplace(pick, undo);
+          }
+          bbox.splice(0, 4, ...savedBbox);
+          ruledOut.push([pick, mask]);
+          excluded.add(pick);
+        }
+        for (let k = ruledOut.length - 1; k >= 0; k--) {
+          excluded.delete(ruledOut[k][0]);
+          open.set(ruledOut[k][0], ruledOut[k][1]);
+        }
+      }
+      rec(1);
+      return this._result(bestScore, this._assign(bestPlaced, start), start, nodes, !stopped);
+    }
+
+    /** Types -> real flags (megaflag._assign). Returns [[x, y, code], ...] from (0, 0). */
+    _assign(placed, start) {
+      const order = this.types.map(g => g.slice());
+      const t0 = this.typeOf.get(start);
+      order[t0] = [start].concat(order[t0].filter(c => c !== start));
+      const taken = new Int32Array(this.types.length);
+      const origin = cellKey(0, 0);
+      const cells = [...placed.keys()].sort((a, b) => (a !== origin) - (b !== origin) || a - b);
+      const out = [];
+      for (const cell of cells) {
+        const t = placed.get(cell);
+        out.push([cellX(cell), cellY(cell), order[t][taken[t] % order[t].length]]);
+        taken[t] += 1;
+      }
+      const mx = Math.min(...out.map(p => p[0])), my = Math.min(...out.map(p => p[1]));
+      return out.map(([x, y, c]) => [x - mx, y - my, c]);
+    }
+  }
+
+  function restrict(adj, members) {
+    const out = {};
+    for (const c of Object.keys(adj)) {
+      if (!members.has(c)) continue;
+      out[c] = {};
+      for (const s of SIDES) out[c][s] = adj[c][s].filter(o => members.has(o));
+    }
+    return out;
+  }
+
+  /** Result placements -> grid of rows (null = gap), like megaflag.save(). */
+  function toGrid(res) {
+    const grid = Array.from({ length: res.rows }, () => Array(res.cols).fill(null));
+    for (const [x, y, c] of res.placements) grid[y][x] = c;
+    return grid;
+  }
+
+  return {
+    SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
+    fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
+    edgeSamplePoints, extractFlag, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    MegaFlagSearch, cellKey,
+  };
+}
+
+/* Worker entry point: used when this file's source is loaded in a Web Worker. */
+function MegaFlagWorkerMain(self) {
+  const core = MegaFlagCore();
+  let search = null, searchKey = null;
+  self.onmessage = (e) => {
+    const msg = e.data;
+    try {
+      if (msg.type === "init") {
+        search = new core.MegaFlagSearch(msg.cfg, msg.adj);
+        searchKey = msg.key;
+        search.onBest = (score) => self.postMessage({ type: "best", score });
+        self.postMessage({ type: "ready", key: searchKey });
+      } else if (msg.type === "search") {
+        search.externalBest = Math.max(search.externalBest, msg.globalBest || 0);
+        if (msg.trace) { search.trace = []; search.traceLimit = msg.trace; }
+        const res = search.searchFrom(msg.start);
+        self.postMessage({ type: "result", id: msg.id, res, trace: search.trace });
+        search.trace = null;
+      }
+    } catch (err) {
+      self.postMessage({ type: "error", id: msg.id, message: String(err && err.message || err) });
+    }
+  };
+}
+
+if (typeof module !== "undefined") module.exports = { MegaFlagCore, MegaFlagWorkerMain };
