@@ -1143,7 +1143,7 @@ async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1)
 /* ------------------------------------------------------------------ */
 /* TAB 4: search                                                       */
 /* ------------------------------------------------------------------ */
-const sState = { mode: "rect", search: "dfs", anchor: "free", running: null, results: [], starts: [], shown: -1, cfg: null, meta: null };
+const sState = { mode: "rect", search: "bnb", anchor: "free", running: null, results: [], starts: [], shown: -1, cfg: null, meta: null };
 function segValue(id, onChange) {
   $$(`#${id} button`).forEach(b => b.addEventListener("click", () => {
     $$(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
@@ -1163,8 +1163,8 @@ function initSearch() {
   $("#s-stop").addEventListener("click", () => sState.running && sState.running.stop());
   $("#l-follow").addEventListener("click", () => { live.pinned = null; liveRedraw(); liveChartRedraw(); });
   $("#s-reset").addEventListener("click", () => {
-    sState.mode = "rect"; sState.search = "dfs"; sState.anchor = "free";
-    setSeg("s-mode", "rect"); setSeg("s-search", "dfs"); setSeg("s-anchor", "free");
+    sState.mode = "rect"; sState.search = "bnb"; sState.anchor = "free";
+    setSeg("s-mode", "rect"); setSeg("s-search", "bnb"); setSeg("s-anchor", "free");
     syncModeFields(true);
     $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
     $("#s-reuse").checked = false; $("#s-prune").checked = true; $("#s-group").checked = true;
