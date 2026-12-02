@@ -70,12 +70,23 @@ label { font-size: .8rem; color: var(--text-2); }
   padding: 18px 20px 14px;
   margin-bottom: 28px;
 }
-.controls {
-  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 12px 18px;
+.settings {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
 }
-.controls label { display: flex; flex-direction: column; gap: 4px; }
-.controls .size { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: .95rem; }
-.controls .off { opacity: .4; pointer-events: none; }
+@media (max-width: 900px) { .settings { grid-template-columns: 1fr 1fr; } }
+.settings fieldset {
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px 14px; margin: 0;
+  display: flex; flex-direction: column; gap: 12px; min-width: 0;
+}
+.settings fieldset.wide { grid-column: 1 / -1; order: 1; }   /* under the others */
+.settings legend { padding: 0 6px; font-weight: 600; font-size: .85rem; color: var(--text); }
+.settings label:not(.check) { display: flex; flex-direction: column; gap: 4px; }
+.settings select { width: 100%; }
+.settings small { font-size: .78rem; color: var(--text-2); }
+.settings .size { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: .95rem; }
+.settings .off { opacity: .4; pointer-events: none; }
+.btn.big { display: block; width: 100%; margin: 16px 0 0; padding: 14px; font-size: 1.15rem; border-radius: 10px; }
+.btn.stop { font-weight: 600; }
 
 .progress { height: 3px; background: var(--border); border-radius: 2px; margin: 14px auto 0; max-width: 520px; overflow: hidden; }
 .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
@@ -116,20 +127,6 @@ label { font-size: .8rem; color: var(--text-2); }
 .picker-list .current { background: var(--accent-soft); }
 .watch { display: block; margin: 16px auto 0; max-width: 100%; height: auto; border-radius: 6px; }
 
-.more { margin: 14px auto 0; max-width: 900px; }
-.more summary { cursor: pointer; text-align: center; color: var(--text-2); font-size: .9rem; list-style: none; }
-.more summary::-webkit-details-marker { display: none; }
-.more summary::after { content: " ▾"; }
-.more[open] summary::after { content: " ▴"; }
-.more summary:hover { color: var(--text); }
-.more-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px 24px;
-  margin-top: 14px; padding: 16px; background: #f8f9fb; border-radius: 8px;
-}
-.more-grid > label:not(.check) { display: flex; flex-direction: column; gap: 4px; }
-.more-grid select { width: 100%; }
-.more-grid .check select { padding: 3px 6px; font-size: .85rem; margin-left: auto; }
-.more-grid small { font-size: .78rem; color: var(--text-2); }
 .threshold-field { grid-column: 1 / -1; }
 .threshold-field b { color: var(--text); font-weight: 600; }
 .pairs { display: flex; flex-wrap: wrap; gap: 16px 28px; margin-top: 6px; }
@@ -216,9 +213,7 @@ h2 { font-size: 1.3rem; }
   main { padding: 0 10px 40px; }
   .top h1 { font-size: 1.6rem; }
   .maker { padding: 14px 12px; }
-  .controls { justify-content: stretch; }
-  .controls > label { flex: 1 1 40%; }
-  .controls .btn.primary { flex: 1 1 100%; }
+  .settings { grid-template-columns: 1fr; }
   .detail-head img.big, .detail-head canvas { width: 150px; height: 100px; }
   .stage { min-height: 140px; margin-top: 12px; }
 }

@@ -19,21 +19,52 @@
 <main>
 
 <section class="maker" aria-label="Make a mega flag">
-  <form class="controls" id="controls" onsubmit="return false">
-    <label>Flags
-      <select id="set"></select></label>
-    <label id="size-field">Size
-      <span class="size"><input type="number" id="rows" min="2" max="30" value="6" aria-label="rows"> × <input type="number" id="cols" min="2" max="30" value="8" aria-label="columns"></span></label>
-    <label>Search for
-      <select id="time">
-        <option value="5">5 seconds</option>
-        <option value="15" selected>15 seconds</option>
-        <option value="60">1 minute</option>
-        <option value="300">5 minutes</option>
-      </select></label>
-    <button class="btn primary" id="go" type="button">Make a mega flag</button>
-    <button class="btn" id="stop" type="button" hidden>Stop</button>
+  <form class="settings" id="controls" onsubmit="return false">
+    <fieldset>
+      <legend>Mega flag</legend>
+      <label>Flags
+        <select id="set"></select></label>
+      <label id="size-field">Size (rows × columns)
+        <span class="size"><input type="number" id="rows" min="2" max="30" value="5" aria-label="rows"> × <input type="number" id="cols" min="2" max="30" value="5" aria-label="columns"></span></label>
+      <label class="check"><input type="checkbox" id="nolimit"> No size limit: it may grow in any direction</label>
+    </fieldset>
+    <fieldset class="wide">
+      <legend>Matching</legend>
+      <label class="threshold-field">Match threshold: how well touching sides must match <b id="threshold-value"></b>
+        <span class="range"><span>loose</span><input type="range" id="threshold" min="50" max="99" step="1" value="70"><span>strict</span></span>
+        <small>The search prefers the best-matching flags. A side that nothing reaches the threshold with takes its best match; such joins are marked in orange.</small>
+        <span id="threshold-preview"></span></label>
+    </fieldset>
+    <fieldset>
+      <legend>Search</legend>
+      <label>Search for
+        <select id="time">
+          <option value="5">5 seconds</option>
+          <option value="15" selected>15 seconds</option>
+          <option value="60">1 minute</option>
+          <option value="300">5 minutes</option>
+        </select></label>
+      <label>Start from
+        <select id="start"><option value="">every flag (best)</option></select></label>
+      <label>Watch the search at work
+        <select id="watch-on">
+          <option value="off">off</option>
+          <option value="0">on, full speed</option>
+          <option value="30">on, slowed down</option>
+          <option value="300">on, step by step</option>
+        </select>
+        <small>Shows the flags it is trying (the start flag is outlined), the free cells with how many flags fit there, and cells ruled out.</small></label>
+    </fieldset>
+    <fieldset>
+      <legend>Filling the gaps</legend>
+      <label>Made-up flags
+        <span class="range"><span>accurate</span><input type="range" id="simplicity" min="0" max="1" step="0.05" value="0.3"><span>simple</span></span></label>
+      <label class="check"><input type="checkbox" id="cantons" checked> Made-up flags may have a Union Jack in a corner</label>
+    </fieldset>
   </form>
+
+  <button class="btn primary big" id="go" type="button">Make a mega flag</button>
+  <button class="btn big stop" id="stop" type="button" hidden>Stop</button>
 
   <div class="progress" id="progress" hidden><div></div></div>
 
@@ -67,29 +98,6 @@
 
   <canvas id="watch" class="watch" hidden></canvas>
 
-  <details class="more" id="more">
-    <summary>More options</summary>
-    <div class="more-grid">
-      <label class="threshold-field">Match threshold: how well touching sides must match <b id="threshold-value"></b>
-        <span class="range"><span>loose</span><input type="range" id="threshold" min="50" max="99" step="1" value="80"><span>strict</span></span>
-        <small>The search prefers the best-matching flags. A side that nothing reaches the threshold with takes its best match; such joins are marked in orange.</small>
-        <span id="threshold-preview"></span></label>
-      <label class="check"><input type="checkbox" id="nolimit"> No size limit: the mega flag may grow in any direction</label>
-      <label>Start from
-        <select id="start"><option value="">every flag (best)</option></select></label>
-      <label>Made-up flags in the gaps
-        <span class="range"><span>accurate</span><input type="range" id="simplicity" min="0" max="1" step="0.05" value="0.3"><span>simple</span></span></label>
-      <label class="check"><input type="checkbox" id="cantons" checked> Made-up flags may have a Union Jack in a corner</label>
-      <label>Watch the search at work
-        <select id="watch-on">
-          <option value="off">off</option>
-          <option value="0">on, full speed</option>
-          <option value="30">on, slowed down</option>
-          <option value="300">on, step by step</option>
-        </select>
-        <small>Shows the flags it is trying (the start flag is outlined), the free cells with how many flags fit there, and cells ruled out.</small></label>
-    </div>
-  </details>
 </section>
 
 <section class="explore" id="explore">

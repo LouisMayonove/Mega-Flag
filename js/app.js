@@ -69,8 +69,8 @@ function hideTip() { tip.classList.remove("show"); }
 
 /* ------------------------------------------------------------------ settings */
 const opt = {
-  set: "iso", rows: 6, cols: 8, time: 15, nolimit: false, start: "",
-  simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 80,
+  set: "iso", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
+  simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 70,
 };
 
 /* ------------------------------------------------------------------ flag data */
