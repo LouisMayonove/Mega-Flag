@@ -965,6 +965,9 @@ function MegaFlagCore() {
     // stripes that do not line up, or a cross reaching the side next to a plain one, cost more
     // than a different shade
     shift: 2, shiftCap: 5,
+    // shaped flags (Nepal): where one side has colour and the other none, the mega flag shows a
+    // hole. The score is cut by this share of the side left uncovered (half of it: x 0.7)
+    hole: 0.6,
     // weight of lightness in the colour distance: low, so that light blue goes with blue and
     // maroon with red, colours that differ mostly in lightness
     lightness: 0.35,
@@ -1077,11 +1080,16 @@ function MegaFlagCore() {
       }
       return sum / wsum;
     }
-    // shaped flags (Nepal): only where both sides are opaque, and on a third of the side at least
+    // shaped flags (Nepal): colours compared where both sides are opaque, on a third of the side
+    // at least; the part where only one side has colour costs (SCORE.hole)
     const op = (p, i) => !p.alpha || p.alpha[i] === 1;
-    let overlap = 0;
-    for (let i = 0; i < n; i++) if (op(a, i) && op(b, i)) overlap++;
+    let overlap = 0, either = 0;
+    for (let i = 0; i < n; i++) {
+      if (op(a, i) && op(b, i)) overlap++;
+      if (op(a, i) || op(b, i)) either++;
+    }
     if (overlap < n / 3) return 0;
+    const cover = 1 - SCORE.hole * (1 - overlap / either);
     for (const [p, q, P, Q] of [[a, b, A, B], [b, a, B, A]]) {
       for (let i = 0; i < n; i++) {
         if (!op(p, i) || !op(q, i)) continue;
@@ -1091,7 +1099,7 @@ function MegaFlagCore() {
         wsum += W[i];
       }
     }
-    return wsum ? sum / wsum : 0;
+    return wsum ? cover * sum / wsum : 0;
   }
   /** A plain reading: its mean colour (full lightness), or null. */
   function plainColour(p) {
