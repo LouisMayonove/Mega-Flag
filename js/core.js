@@ -542,11 +542,9 @@ function MegaFlagCore() {
       L.last = now;
       L.post(build());
     }
+    /** a new best for the start flag being searched (the page shows each one as it comes) */
     _improved(score, placements) {
-      if (this.onImprove && score > this.globalBest()) {
-        this.seqBest = Math.max(this.seqBest, score);
-        this.onImprove(score, placements());
-      }
+      if (this.onImprove) this.onImprove(score, placements());
     }
 
     // hx^x * hy^y mod p for both primes, x / y may be negative

@@ -252,7 +252,7 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
       if (finished) return;
       if (m.type === "ready") assign(w);
       else if (m.type === "snap") hooks.onSnap(k, m);
-      else if (m.type === "improve") { globalBest = Math.max(globalBest, m.score); hooks.onImprove(m); }
+      else if (m.type === "improve") { globalBest = Math.max(globalBest, m.score); hooks.onImprove(m, k); }
       else if (m.type === "best") globalBest = Math.max(globalBest, m.score);
       else if (m.type === "result") {
         done++;
@@ -429,10 +429,13 @@ async function make(timeOverride) {
   me.pool = runPool(workers, cfg, adj, starts, {
     live: { interval: watching ? 80 : 1e9, delay: watching ? opt.slow : 0 },
     onSnap: (k, m) => { if (k === 0 && watching) { watch.snap = m.snap; drawWatchSoon(); } },
-    onImprove: m => {
-      if (me.best && me.best.score >= m.score) return;
-      me.best = m;
-      showPlacements(m.placements);
+    onImprove: (m, k) => {
+      if (!me.best || m.score > me.best.score) me.best = m;
+      // the grid follows the start flags searched by the first worker: each time the one being
+      // searched finds a mega flag with more flags, and the first one of each new start flag
+      if (k !== 0) return;
+      me.shown = m;
+      showPlacements();
     },
     onResult: (id, res) => { me.results[id] = res; me.done++; },
   });
@@ -451,7 +454,8 @@ async function make(timeOverride) {
 function progress(me) {
   const secs = (performance.now() - me.t0) / 1000;
   $("#progress").firstElementChild.style.width = Math.min(100, Math.max(me.done / me.starts.length, secs / me.budget) * 100) + "%";
-  setStatus(`Searching… ${me.best ? `best so far: <b>${me.best.score}</b> flags` : ""}`);
+  const s = me.shown;
+  setStatus(`Searching… ${s ? `from ${esc(name(s.start))}: <b>${s.score}</b> flags` : ""}${me.best ? ` · best so far: <b>${me.best.score}</b>` : ""}`);
 }
 function finishRun(me, ok) {
   const done = me.results.filter(Boolean);
@@ -523,7 +527,8 @@ function gridOf(placements) {
   const w = Math.max(...placements.map(p => p[0])) + 1, hh = Math.max(...placements.map(p => p[1])) + 1;
   return core.toGrid({ rows: Math.max(rows, hh), cols: Math.max(cols, w), placements });
 }
-const showPlacements = rafThrottle(() => { if (run && run.best) drawStage(gridOf(run.best.placements), null); });
+// (only while the search runs: a redraw queued just before it ends must not cover the result)
+const showPlacements = rafThrottle(() => { if (run && run.pool && run.shown) drawStage(gridOf(run.shown.placements), null); });
 function showTie() {
   const me = run, n = me.ties.length;
   show.filled = null;
