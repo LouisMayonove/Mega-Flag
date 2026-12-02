@@ -450,13 +450,7 @@ function MegaFlagCore() {
       this.rough = new Set(cfg.rough || []);
       // interchangeable flags (bnb): identical neighbour lists on every side
       if (cfg.search === "bnb" && cfg.group_flags) {
-        const groups = new Map();
-        for (const c of this.codes) {
-          const sig = SIDES.map(s => [...new Set(adj[c][s])].map(o => this.rough.has(`${c} ${s} ${o}`) ? "~" + o : o).sort().join(",")).join("|");
-          if (!groups.has(sig)) groups.set(sig, []);
-          groups.get(sig).push(c);
-        }
-        this.types = [...groups.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+        this.types = flagGroups(adj, this.codes, this.rough);
       } else {
         this.types = this.codes.map(c => [c]);
       }
@@ -1046,6 +1040,18 @@ function MegaFlagCore() {
     }
     return { rough, why };
   }
+  /** Interchangeable flags: groups of flags with the same neighbours on every side (and the
+   *  same rough ones), sorted. Swapping two flags of a group never changes whether a mega flag
+   *  fits. */
+  function flagGroups(adj, codes, rough) {
+    const groups = new Map();
+    for (const c of codes) {
+      const sig = SIDES.map(s => [...new Set(adj[c][s])].map(o => rough && rough.has(`${c} ${s} ${o}`) ? "~" + o : o).sort().join(",")).join("|");
+      if (!groups.has(sig)) groups.set(sig, []);
+      groups.get(sig).push(c);
+    }
+    return [...groups.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  }
   /** Number of touching pairs in a layout ([[x, y, code], ...]) that only roughly match. */
   function roughJoins(placements, rough) {
     if (!rough || !rough.size) return 0;
@@ -1079,7 +1085,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, addRoughMatches, roughJoins, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, addRoughMatches, roughJoins, flagGroups, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

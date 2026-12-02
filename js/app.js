@@ -371,23 +371,29 @@ function finishRun(me, ok) {
   const done = me.results.filter(Boolean);
   if (!done.length && !me.best) { setStatus("Stopped before anything was found."); return; }
   const bestScore = Math.max(me.best ? me.best.score : 0, ...done.map(r => r.score));
-  // every distinct mega flag with the best score, from all start flags
+  // every distinct mega flag with the best score, from all start flags. Interchangeable flags
+  // (same neighbours on every side) swapping places do not make another layout: layouts are
+  // compared with each flag replaced by the first flag of its group.
+  const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough).rough;
+  const adj = adjacency(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough);
+  const groupOf = new Map();
+  for (const g of core.flagGroups(adj, Object.keys(adj), rough)) for (const c of g) groupOf.set(c, g[0]);
+  const canon = pl => pl.map(([x, y, c]) => [x, y, groupOf.get(c) || c]);
   const seen = new Set(), kept = [];
   for (const r of done) {
     if (r.score !== bestScore) continue;
     for (const pl of r.alts || [r.placements]) {
-      const k = core.placementKey(pl);
+      const k = core.placementKey(canon(pl));
       if (seen.has(k)) continue;
       seen.add(k);
       // skip near-copies: one flag swapped, added or removed compared with a layout already listed
-      const m = core.layoutCells(pl);
+      const m = core.layoutCells(canon(pl));
       if (kept.some(o => core.nearSame(o, m))) continue;
       kept.push(m); me.ties.push(pl);
     }
   }
   if (!me.ties.length && me.best) me.ties.push(me.best.placements);
   // the layouts with the fewest rough joins first
-  const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough).rough;
   const rj = new Map(me.ties.map(pl => [pl, core.roughJoins(pl, rough)]));
   me.ties.sort((a, b) => rj.get(a) - rj.get(b));
   me.score = bestScore;
