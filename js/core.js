@@ -960,6 +960,10 @@ function MegaFlagCore() {
     plain: 8,       // a side is plain when its samples are this close to their mean colour
     change: 15,     // a colour change between two samples, for the gradient
     gradient: 0.8,  // score of a plain side next to a side mixing its colour with one other
+    // stripes that do not line up: points off per sample (of the side's length) between a colour
+    // change and the nearest one on the other side, counting at most 3 samples per change
+    // (further apart, the colours themselves already disagree)
+    shift: 1, shiftCap: 3,
     // weight of lightness in the colour distance: low, so that light blue goes with blue and
     // maroon with red, colours that differ mostly in lightness
     lightness: 0.35,
@@ -990,7 +994,37 @@ function MegaFlagCore() {
     let changes = 0;
     for (let i = 1; i < n; i++) if (dist2(lab, i, lab, i - 1, 1) > SCORE.change * SCORE.change) changes++;
     p.changes = changes;
+    p.cuts = alpha ? null : colourCuts(p);
     return p;
+  }
+  /** Where a reading changes colour (between samples i-1 and i: i - 0.5). A blend sample
+   *  between two colours makes one change (at that sample), not two. */
+  function colourCuts(p) {
+    const t = SCORE.change * SCORE.change, L = p.lab, out = [];
+    for (let i = 1; i < p.n; i++) {
+      const step = dist2(L, i, L, i - 1, 1);
+      if (step <= t) continue;
+      if (i + 1 < p.n) {
+        const next = dist2(L, i + 1, L, i, 1);
+        if (next > t && dist2(L, i + 1, L, i - 1, 1) > Math.max(step, next)) { out.push(i); i++; continue; }
+      }
+      out.push(i - 0.5);
+    }
+    return out;
+  }
+  /** How far the colour changes of two readings are apart, as a share of the side (see SCORE.shift). */
+  function stripeShift(a, b) {
+    if (!a.cuts || !b.cuts) return 0;
+    const one = (x, y) => {
+      let t = 0;
+      for (const c of x) {
+        let m = SCORE.shiftCap;
+        for (const o of y) m = Math.min(m, Math.abs(o - c));
+        t += m;
+      }
+      return t;
+    };
+    return (one(a.cuts, b.cuts) + one(b.cuts, a.cuts)) / 2 / Math.min(a.n, b.n);
   }
   function dist2(A, i, B, j, kL) {
     const dl = kL * (A[3 * i] - B[3 * j]), da = A[3 * i + 1] - B[3 * j + 1], db = A[3 * i + 2] - B[3 * j + 2];
@@ -1095,7 +1129,7 @@ function MegaFlagCore() {
     const kL = SCORE.lightness;
     let best = { score: 0, agree: 0, gradient: 0, depths: [0, 0] };
     for (let ia = 0; ia < A.length; ia++) for (let ib = 0; ib < B.length; ib++) {
-      const agree = agreement(A[ia], B[ib], kL);
+      const agree = Math.max(0, agreement(A[ia], B[ib], kL) - SCORE.shift * stripeShift(A[ia], B[ib]));
       const gradient = Math.max(gradientScore(A[ia], B[ib]), gradientScore(B[ib], A[ia]));
       const score = Math.max(agree, gradient);
       if (score > best.score) best = { score, agree, gradient, depths: [ia, ib] };
