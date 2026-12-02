@@ -184,8 +184,9 @@ function MegaFlagCore() {
   }
 
   /** cls: classified pixels of the fitted w x h canvas (see classifyPixels). */
+  const PLAIN_SHARE = 0.95;
   /**
-   * Drop corner wedges. `deep` are an edge's runs read at the usual inset, `shallow` the same
+   * Drop corner wedges, or read a side as plain. `deep` are an edge's runs read at the usual inset, `shallow` the same
    * edge read at half that inset. A run within `zone` of either end of the edge that is less
    * than 3/4 as long in the shallow reading (or gone) narrows towards the border: it is a
    * wedge converging on the corner (the rays of the Seychelles flag), nearly absent on the
@@ -194,6 +195,12 @@ function MegaFlagCore() {
    */
   function dropCornerWedges(deep, shallow, zone = 0.15) {
     if (!deep || !shallow || deep.length < 2) return deep;
+    // plain at the border: when the shallow reading is one colour on nearly all the side, what
+    // the deep reading sees is something close to the edge but not on it (Kazakhstan's ornament
+    // starts 3% from the hoist, as deep as the edge is read) or wedges ending in the corners
+    let main = shallow[0];
+    for (const r of shallow) if (r[2] - r[1] > main[2] - main[1]) main = r;
+    if (main[2] - main[1] >= PLAIN_SHARE * shallow[shallow.length - 1][2]) return [[main[0], 0, deep[deep.length - 1][2]]];
     const runs = deep.map(r => r.slice());
     const shallowLen = (c, a, b) => {           // length of colour c in the shallow edge around [a, b]
       let len = 0;
