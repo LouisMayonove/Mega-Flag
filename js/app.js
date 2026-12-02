@@ -34,7 +34,8 @@ function h(tag, attrs, ...kids) {
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const rgbCss = n => n === core.NONE ? "transparent" : `rgb(${PAL[n].join(",")})`;
 const fmt = n => n.toLocaleString("en-US");
-const name = c => DB.flags[c] ? DB.flags[c].name : c;
+const Fictional = MegaFlagFictional(core, PAL);
+const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function canvas(w, hgt) { const c = document.createElement("canvas"); c.width = w; c.height = hgt; return c; }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
@@ -134,7 +135,7 @@ function loadImg(c) {
   return imgPromises.get(file);
 }
 async function ensureImgs(codes) {
-  await Promise.all([...new Set(codes)].filter(Boolean).map(c => loadImg(c).catch(() => null)));
+  await Promise.all([...new Set(codes)].filter(c => c && DB.flags[c]).map(c => loadImg(c).catch(() => null)));
 }
 
 /* trim transparent margins + detect shaped flags (flag_db.trim / is_shaped) */
@@ -222,6 +223,7 @@ function simplifiedCanvas(c, w, hgt, level) {
 }
 /** Draw one flag tile; images must already be loaded (ensureImgs). */
 function drawFlag(ctx, c, style, x, y, w, hgt, level = state.strictness) {
+  if (Fictional.isFake(c)) { Fictional.draw(ctx, c, x, y, w, hgt); return; }   // already in palette colours
   if (style === "pixel" || (style === "simplified" && !canRead)) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(pixelCanvas(c, level), x, y, w, hgt);
@@ -1062,20 +1064,43 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 /* result viewer (search results and gallery)                          */
 /* ------------------------------------------------------------------ */
 const rvPrefs = { style: "original", codes: false, lines: true, size: 300 };
-function asText(grid) { return grid.map(r => r.map(c => (c || "..").padEnd(2)).join(" ")).join("\n"); }
+function asText(grid) {
+  const w = Math.max(2, ...grid.flat().map(c => c ? c.length : 2));
+  return grid.map(r => r.map(c => (c || "..").padEnd(w)).join(" ")).join("\n");
+}
 
 function mountResult(box, res) {
   // res: {grid, strictness, info: [[label, value]], complete, json, filename}
   box.classList.remove("muted");
   box.innerHTML = "";
   const rows = res.grid.length, cols = res.grid[0].length;
-  const codes = [...new Set(res.grid.flat().filter(Boolean))];
-  const score = codes.length ? res.grid.flat().filter(Boolean).length : 0;
+  const score = res.grid.flat().filter(Boolean).length;
+  const gaps = rows * cols - score;
+  const filled = res.filled;                    // {grid, fakes, unfilled} once gaps are filled
+  const grid = filled ? filled.grid : res.grid;
   const info = h("div", { class: "rv-info" },
     h("span", null, h("b", null, score), " flags"),
     h("span", null, `${rows} × ${cols}`),
     ...(res.info || []).map(([k, v]) => h("span", { class: "muted" }, `${k}: `, h("span", { style: "color:var(--text)" }, v))),
-    res.complete === true ? h("span", { class: "pill" }, "exhaustive") : res.complete === false ? h("span", { class: "pill warn" }, "stopped early") : null);
+    res.complete === true ? h("span", { class: "pill" }, "exhaustive") : res.complete === false ? h("span", { class: "pill warn" }, "stopped early") : null,
+    filled ? h("span", { class: "pill fict" }, `+ ${filled.fakes.length} fictional`) : null,
+    filled && filled.unfilled.length ? h("span", { class: "pill warn", title: filled.unfilled.map(u => `row ${u.y + 1}, column ${u.x + 1}: ${u.reason}`).join("\n") },
+      `${filled.unfilled.length} gap${filled.unfilled.length > 1 ? "s" : ""} could not be filled`) : null);
+  const btnFill = gaps ? h("button", { class: "btn" + (filled ? "" : " primary"), title: "Fill every gap with a made-up flag whose edges match all its neighbours", onclick: async () => {
+    if (res.filled) { res.filled = null; mountResult(box, res); return; }
+    btnFill.disabled = true; btnFill.textContent = "Filling…";
+    res.filled = await Fictional.fillGaps(res.grid, {
+      level: res.strictness, tolerance: state.tolerance, params: state.appliedParams,
+      edgesOf: c => fdata(c).edges[res.strictness],
+    }, (n, t) => { btnFill.textContent = `Filling… ${n}/${t}`; });
+    mountResult(box, res);
+  } }, filled ? "Remove fictional flags" : "Fill gaps with fictional flags") : null;
+  const jsonOut = () => {
+    if (!filled) return res.json;
+    const fict = {};
+    for (const id of filled.fakes) { const f = Fictional.get(id); fict[id] = { name: f.name, design: f.design, edges: f.edges }; }
+    return { ...res.json, grid_with_fictional: grid, fictional: fict, unfilled_gaps: filled.unfilled };
+  };
   const seg = h("div", { class: "seg" }, ["original", "simplified", "pixel"].map(v =>
     h("button", { "data-v": v, class: rvPrefs.style === v ? "on" : null, onclick: () => { rvPrefs.style = v; mountResult(box, res); } }, v)));
   const chkCodes = h("label", { class: "check" }, h("input", { type: "checkbox", checked: rvPrefs.codes, onchange: e => { rvPrefs.codes = e.target.checked; draw(); } }), "codes");
@@ -1083,28 +1108,31 @@ function mountResult(box, res) {
   const sizeSel = h("select", { onchange: e => { rvPrefs.size = +e.target.value; } },
     [150, 300, 600].map(v => h("option", { value: v, selected: rvPrefs.size === v }, `${v} px / flag`)));
   const btnPng = h("button", { class: "btn", onclick: async () => {
-    const cv = await renderMega(res.grid, rvPrefs.style, rvPrefs.size, res.strictness, false, false);
-    cv.toBlob(b => download((res.filename || "megaflag") + `_${rvPrefs.style}_${rvPrefs.size}.png`, b));
+    const cv = await renderMega(grid, rvPrefs.style, rvPrefs.size, res.strictness, false, rvPrefs.lines);
+    cv.toBlob(b => download((res.filename || "megaflag") + (filled ? "_fictional" : "") + `_${rvPrefs.style}_${rvPrefs.size}.png`, b));
   } }, "Download PNG");
   const btnJson = res.json ? h("button", { class: "btn", onclick: () =>
-    download((res.filename || "megaflag") + ".json", new Blob([JSON.stringify(res.json, null, 1)], { type: "application/json" })) }, "Download JSON") : null;
-  const bar = h("div", { class: "rv-bar" }, seg, chkCodes, chkLines, h("span", { class: "grow" }), sizeSel, btnPng, btnJson);
+    download((res.filename || "megaflag") + (filled ? "_fictional" : "") + ".json", new Blob([JSON.stringify(jsonOut(), null, 1)], { type: "application/json" })) }, "Download JSON") : null;
+  const bar = h("div", { class: "rv-bar" }, seg, chkCodes, chkLines, btnFill, h("span", { class: "grow" }), sizeSel, btnPng, btnJson);
   const stage = h("div", { class: "rv-stage" });
-  const pre = h("pre", null, asText(res.grid));
+  const pre = h("pre", null, asText(grid));
   box.append(info, bar, stage, pre);
   let tw = 0;
   async function draw() {
     const avail = Math.max(stage.clientWidth - 24, 200);
     tw = Math.max(16, Math.min(150, Math.floor(avail / cols)));
-    const cv = await renderMega(res.grid, rvPrefs.style, tw, res.strictness, rvPrefs.codes, rvPrefs.lines, devicePixelRatio || 1);
+    const cv = await renderMega(grid, rvPrefs.style, tw, res.strictness, rvPrefs.codes, rvPrefs.lines, devicePixelRatio || 1);
     cv.style.width = cols * tw + "px";
     stage.innerHTML = "";
     stage.append(cv);
     cv.addEventListener("mousemove", ev => {
       const r = cv.getBoundingClientRect();
       const x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
-      const c = res.grid[y] && res.grid[y][x];
-      if (c) showTip(`<b>${esc(name(c))}</b> (${c})<br><span class="tt-muted">row ${y + 1}, column ${x + 1}</span>`, ev); else showTip(`<span class="tt-muted">gap</span>`, ev);
+      const c = grid[y] && grid[y][x];
+      const where = `<span class="tt-muted">row ${y + 1}, column ${x + 1}</span>`;
+      if (c && Fictional.isFake(c)) showTip(`<b>${esc(name(c))}</b> (fictional)<br>${esc(Fictional.get(c).kind)}, made to match its neighbours<br>${where}`, ev);
+      else if (c) showTip(`<b>${esc(name(c))}</b> (${c})<br>${where}`, ev);
+      else showTip(`<span class="tt-muted">gap</span>${filled ? "<br>could not be filled" : ""}`, ev);
     });
     cv.addEventListener("mouseleave", hideTip);
   }
@@ -1120,12 +1148,24 @@ async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1)
   ctx.fillStyle = GAP; ctx.fillRect(0, 0, cols * tw, rows * th);
   grid.forEach((row, y) => row.forEach((c, x) => {
     if (!c) return;
-    if (DB.flags[c]) drawFlag(ctx, c, style, x * tw, y * th, tw, th, strictness);
+    if (DB.flags[c] || Fictional.isFake(c)) drawFlag(ctx, c, style, x * tw, y * th, tw, th, strictness);
   }));
   if (lines) {
     ctx.strokeStyle = "rgba(0,0,0,.25)"; ctx.lineWidth = 1 / scale;
     for (let x = 1; x < cols; x++) { ctx.beginPath(); ctx.moveTo(x * tw, 0); ctx.lineTo(x * tw, rows * th); ctx.stroke(); }
     for (let y = 1; y < rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th); ctx.lineTo(cols * tw, y * th); ctx.stroke(); }
+    // fictional flags: dotted outline (dark and light dashes, visible on any colour)
+    const dash = Math.max(2, tw / 30);
+    ctx.lineWidth = Math.max(1.5, tw / 75);
+    grid.forEach((row, y) => row.forEach((c, x) => {
+      if (!Fictional.isFake(c)) return;
+      const i = ctx.lineWidth;
+      for (const [colour, offset] of [["rgba(20,33,61,.95)", 0], ["rgba(255,255,255,.95)", dash]]) {
+        ctx.setLineDash([dash, dash]); ctx.lineDashOffset = offset; ctx.strokeStyle = colour;
+        ctx.strokeRect(x * tw + i, y * th + i, tw - 2 * i, th - 2 * i);
+      }
+    }));
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
   }
   if (labels) {
     ctx.font = `600 ${Math.max(9, Math.min(14, tw / 5))}px ui-monospace, monospace`;
