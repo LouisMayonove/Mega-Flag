@@ -982,21 +982,21 @@ function MegaFlagCore() {
     out[out.length - 1][2] = runs[runs.length - 1][2];
     return out;
   }
-  /** A flag whose every side alternates between the same two colours (the chequered flag). */
-  function isChequered(e) {
-    const cols = new Set();
-    for (const s of SIDES) {
-      if (!e[s] || e[s].length < 4) return false;
-      for (const r of e[s]) cols.add(r[0]);
-    }
-    return cols.size === 2;
+  /** The two colours of a side that alternates between them (4 runs or more: the chequered
+   *  flag, Belarus' ornament, stripes ending on the side), or null. */
+  function mixedColours(runs) {
+    if (!runs || runs.length < 4) return null;
+    const cols = new Set(runs.map(r => r[0]));
+    return cols.size === 2 ? cols : null;
   }
   const ROUGH = { corner: 0.17, tol: 0.12, from: 0.9, to: 0.5, step: 0.05 };
   /**
    * Add rough matches to adj (already restricted to `codes`), in both directions, so that every
    * side of every flag has a neighbour where possible. Returns the rough pairs as a Set of
    * "a side b" and, per flag, the reason for each side that needed them: {code: {side: reason}}.
-   *  - A chequered side goes with a plain side of either of its colours.
+   *  - A side mixing two colours goes with a plain side of either of them: it reads as a
+   *    gradient from the plain colour into the mix (the chequered flag next to plain black or
+   *    white, Belarus' ornament next to plain white or red).
    *  - A side with no exact neighbour gets the sides that match once the short runs in the
    *    corners of either side are ignored and colour changes may be further apart ("corners");
    *    if there are none, the sides that have the same colour on the largest share of their
@@ -1015,14 +1015,15 @@ function MegaFlagCore() {
     const found = [];
     for (const a of codes) {
       const ea = edgesOf(a);
-      if (!isChequered(ea)) continue;
       for (const s of SIDES) {
-        const cols = new Set(ea[s].map(r => r[0]));
+        const cols = mixedColours(ea[s]);
+        if (!cols) continue;
+        let any = false;
         for (const b of codes) {
           const eb = edgesOf(b)[OPPOSITE[s]];
-          if (b !== a && eb && eb.length === 1 && cols.has(eb[0][0])) found.push([a, s, b]);
+          if (b !== a && eb && eb.length === 1 && cols.has(eb[0][0])) { found.push([a, s, b]); any = true; }
         }
-        note(a, s, "chequered");
+        if (any) note(a, s, "mixed");
       }
     }
     for (const [a, s] of empty) {

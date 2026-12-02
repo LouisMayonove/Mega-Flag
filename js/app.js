@@ -715,7 +715,7 @@ async function selectFlag(c) {
     const list = [...new Set(adj[c][s])].filter(o => o !== c).sort((a, b) => name(a).localeCompare(name(b)));
     const isRough = o => rough.has(`${c} ${s} ${o}`);
     const nRough = list.filter(isRough).length;
-    const because = why[s] === "chequered" ? "chequered: also plain sides of either colour"
+    const because = why[s] === "mixed" ? "a mix of two colours: also plain sides of either colour"
       : why[s] === "corners" ? "no exact match: matching once thin corner colours are ignored"
       : why[s] ? `no exact match: the same colour on at least ${why[s]}% of the side` : "";
     return h("div", { class: "side" },
@@ -762,7 +762,7 @@ function showRoughPreview() {
   const sides = Object.values(why).reduce((n, w) => n + Object.keys(w).length, 0);
   box.replaceChildren(
     h("p", { class: "small muted" }, `${sides} side${sides === 1 ? "" : "s"} with no exact match get rough matches. ` +
-      "Sides that match once thin corner colours are ignored are always accepted."),
+      "Always accepted: sides that match once thin corner colours are ignored, and a side mixing two colours next to a plain side of either."),
     h("div", { class: "pairs" },
       accepted ? pairView(accepted, "Loosest accepted:", "ok") : h("p", { class: "small muted" }, "No match needs a share this low."),
       refused ? pairView(refused, "Closest refused:", "no") : h("p", { class: "small muted" }, "Nothing refused: every side has a neighbour.")));
