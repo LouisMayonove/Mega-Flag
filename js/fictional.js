@@ -203,6 +203,118 @@ function MegaFlagFictional(core, PAL) {
     return out;
   }
 
+  /* ---------------- rectangular blocks: Potts labelling of a grid ----------------
+   * The gap is cut into a grid whose lines are every colour change on the fixed
+   * sides plus a coarse even grid (its step is the smallest block size, which
+   * keeps the solution from using hairline slivers). Each cell gets one of the
+   * colours of the fixed sides, minimising
+   *   sum over cells on a fixed side: W * length  if it differs from the neighbour there
+   * + sum over adjacent cells with different colours: length of their shared border
+   * (a Potts model). The minimum is found with alpha-expansion: for each colour in
+   * turn, a minimum cut decides which cells switch to it; repeated until no change.
+   */
+  function minCut(n, s, t, edges) {
+    // Dinic max-flow; returns the nodes on the source side of a minimum cut
+    const head = new Int32Array(n).fill(-1), to = [], cap = [], next = [];
+    const addEdge = (u, v, c) => {
+      to.push(v); cap.push(c); next.push(head[u]); head[u] = to.length - 1;
+      to.push(u); cap.push(0); next.push(head[v]); head[v] = to.length - 1;
+    };
+    for (const [u, v, c] of edges) if (c > 0) addEdge(u, v, c);
+    const level = new Int32Array(n), it = new Int32Array(n);
+    const bfs = () => {
+      level.fill(-1); level[s] = 0;
+      const q = [s];
+      for (let k = 0; k < q.length; k++) for (let e = head[q[k]]; e >= 0; e = next[e])
+        if (cap[e] > 1e-12 && level[to[e]] < 0) { level[to[e]] = level[q[k]] + 1; q.push(to[e]); }
+      return level[t] >= 0;
+    };
+    const dfs = (u, f) => {
+      if (u === t) return f;
+      for (; it[u] >= 0; it[u] = next[it[u]]) {
+        const e = it[u], v = to[e];
+        if (cap[e] > 1e-12 && level[v] === level[u] + 1) {
+          const d = dfs(v, Math.min(f, cap[e]));
+          if (d > 0) { cap[e] -= d; cap[e ^ 1] += d; return d; }
+        }
+      }
+      return 0;
+    };
+    while (bfs()) { it.set(head); while (dfs(s, Infinity) > 0); }
+    return level.map(l => l >= 0);           // reachable from s in the residual graph
+  }
+  function cuts(boundaries, step) {
+    const out = [0, 1];
+    const near = (x, d) => out.some(y => Math.abs(y - x) < d);
+    for (const b of boundaries) if (b > 0.02 && b < 0.98 && !near(b, 0.02)) out.push(b);
+    for (let k = 1; k * step < 1 - 1e-9; k++) if (!near(k * step, step / 2)) out.push(k * step);
+    return out.sort((a, b) => a - b);
+  }
+  function fitGrid(req, nx, ny) {
+    const fixed = SIDES.filter(s => req[s]);
+    if (!fixed.length) return null;
+    const R = {};
+    for (const s of fixed) R[s] = full(req[s]);
+    const labels = [...new Set(fixed.flatMap(s => R[s].map(x => x[0])))];
+    if (labels.length < 2) return null;                       // a plain field covers it
+    const inner = s => R[s] ? R[s].slice(0, -1).map(x => x[2]) : [];
+    const xs = cuts([...inner("top"), ...inner("bottom")], 1 / nx);
+    const ys = cuts([...inner("left"), ...inner("right")], 1 / ny);
+    const C = xs.length - 1, Rw = ys.length - 1, N = C * Rw, W = 20;
+    const cw = c => (xs[c + 1] - xs[c]) * 1.5, rh = r => ys[r + 1] - ys[r];   // lengths in flag heights
+    // data costs: data[i][l]
+    const data = Array.from({ length: N }, () => new Float64Array(labels.length));
+    const want = (i, colour, len) => labels.forEach((l, k) => { if (l !== colour) data[i][k] += W * len; });
+    for (let c = 0; c < C; c++) {
+      const mid = (xs[c] + xs[c + 1]) / 2;
+      if (R.top) want(c, runAt(R.top, mid), cw(c));
+      if (R.bottom) want((Rw - 1) * C + c, runAt(R.bottom, mid), cw(c));
+    }
+    for (let r = 0; r < Rw; r++) {
+      const mid = (ys[r] + ys[r + 1]) / 2;
+      if (R.left) want(r * C, runAt(R.left, mid), rh(r));
+      if (R.right) want(r * C + C - 1, runAt(R.right, mid), rh(r));
+    }
+    const pairs = [];
+    for (let r = 0; r < Rw; r++) for (let c = 0; c < C; c++) {
+      if (c + 1 < C) pairs.push([r * C + c, r * C + c + 1, rh(r)]);
+      if (r + 1 < Rw) pairs.push([r * C + c, (r + 1) * C + c, cw(c)]);
+    }
+    // start: each cell takes its cheapest colour
+    const f = new Int32Array(N);
+    for (let i = 0; i < N; i++) { let b = 0; for (let k = 1; k < labels.length; k++) if (data[i][k] < data[i][b]) b = k; f[i] = b; }
+    const energy = () => { let e = 0; for (let i = 0; i < N; i++) e += data[i][f[i]]; for (const [p, q, w] of pairs) if (f[p] !== f[q]) e += w; return e; };
+    let E = energy();
+    for (let round = 0; round < 6; round++) {
+      let improved = false;
+      for (let a = 0; a < labels.length; a++) {
+        // binary problem: x = 0 keep the current colour, x = 1 switch to a
+        const S = N, T = N + 1, edges = [];
+        const lin = new Float64Array(N);         // coefficient of x_p
+        for (let i = 0; i < N; i++) {
+          edges.push([S, i, data[i][a]]);          // paid when x = 1
+          edges.push([i, T, data[i][f[i]]]);       // paid when x = 0
+        }
+        for (const [p, q, w] of pairs) {
+          const A = f[p] !== f[q] ? w : 0, B = f[p] !== a ? w : 0, Cc = a !== f[q] ? w : 0, D = 0;
+          // E = A + (Cc - A) x_p + (D - Cc) x_q + (B + Cc - A - D)(1 - x_p) x_q
+          lin[p] += Cc - A; lin[q] += D - Cc;
+          edges.push([p, q, B + Cc - A - D]);
+        }
+        for (let i = 0; i < N; i++) {
+          if (lin[i] >= 0) edges.push([S, i, lin[i]]); else edges.push([i, T, -lin[i]]);
+        }
+        const inS = minCut(N + 2, S, T, edges);
+        const old = f.slice();
+        for (let i = 0; i < N; i++) if (!inS[i]) f[i] = a;
+        const E2 = energy();
+        if (E2 < E - 1e-9) { E = E2; improved = true; } else f.set(old);
+      }
+      if (!improved) break;
+    }
+    return { kind: "grid", xs, ys, cells: Array.from(f, k => labels[k]) };
+  }
+
   // fallback: nearest fixed side
   function fitNearest(req) {
     const sides = {};
@@ -222,7 +334,7 @@ function MegaFlagFictional(core, PAL) {
     return { ...d, emblem: { shape: shapes[Math.floor(r() * shapes.length)], colour: pick([...used]), size: 0.13 + r() * 0.07 } };
   }
   const KIND = { h: "horizontal stripes", v: "vertical stripes", quad: "quartered / cross", nearest: "built from its neighbours' edges",
-                 tri: "hoist triangle", band: "hoist band", bend: "diagonal bend" };
+                 tri: "hoist triangle", band: "hoist band", bend: "diagonal bend", grid: "rectangular blocks" };
   const CORNER = { tl: ["top", "left"], tr: ["top", "right"], bl: ["bottom", "left"], br: ["bottom", "right"] };
   const CORNER_NAME = { tl: "top-left", tr: "top-right", bl: "bottom-left", br: "bottom-right" };
   const kindOf = d => (d.kind === "h" && d.stripes.length === 1 ? "plain field" : KIND[d.kind]) +
@@ -306,6 +418,9 @@ function MegaFlagFictional(core, PAL) {
       for (const [c, a, b] of hz.mid) rect(c, 0, a, 1, b);         // horizontal bar
       if (!v.mid.length && v.a !== v.b) { rect(q[0], v.a, 0, v.b, hz.a); rect(q[2], v.a, hz.b, v.b, 1); }
       if (!hz.mid.length && hz.a !== hz.b) { rect(q[0], 0, hz.a, v.a, hz.b); rect(q[1], v.b, hz.a, 1, hz.b); }
+    } else if (d.kind === "grid") {
+      const C = d.xs.length - 1;
+      d.cells.forEach((c, i) => rect(c, d.xs[i % C], d.ys[Math.floor(i / C)], d.xs[i % C + 1], d.ys[Math.floor(i / C) + 1]));
     } else if (d.kind === "tri" || d.kind === "band") {
       for (const [c, a, b] of d.stripes) rect(c, 0, a, 1, b);
       ctx.fillStyle = rgb(d.colour);
@@ -443,6 +558,8 @@ function MegaFlagFictional(core, PAL) {
     for (const s of fixed) mainAll[s] = mainColour(req[s]);
     for (const v of fixed.length ? [req, mainAll] : [req])
       for (const f of [fitTri, fitBand, fitBend]) f(v, pick).forEach(add);
+    // rectangular blocks, coarse and fine
+    for (const v of fixed.length ? [req, mainAll] : []) for (const [nx, ny] of [[3, 2], [6, 4]]) add(fitGrid(v, nx, ny));
     const variants = [];
     for (let m = 1; m < (1 << fixed.length); m++) {             // every non-empty subset of the fixed sides
       const sub = {};
