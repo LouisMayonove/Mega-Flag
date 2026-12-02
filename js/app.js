@@ -1296,7 +1296,7 @@ function syncModeFields(modeChanged) {
   const rect = sState.mode === "rect";
   $("#s-form").classList.toggle("is-rect", rect);
   $("#s-anchor-help").textContent = sState.anchor === "free"
-    ? "The mega flag may sit anywhere inside the rectangle (recommended)."
+    ? "The start flag may be anywhere: the mega flag only has to fit in the rectangle, from its highest to its lowest flag and its leftmost to its rightmost (recommended)."
     : "Python behaviour: the start flag is pinned to the top-left cell, so mega flags with a gap there are missed.";
   $("#s-size-label").textContent = rect ? "Rectangle (rows × cols)" : "Bounding box limit (optional)";
   if (modeChanged) {
@@ -1519,7 +1519,7 @@ const LIVE_HISTORY = 2000;
 function liveInitialView(cfg) {
   const R = cfg.max_rows || 5, C = cfg.max_cols || 5;
   if (cfg.mode === "rect" && cfg.rect_anchor === "corner") return { x0: 0, y0: 0, x1: C - 1, y1: R - 1, fixed: true };
-  if (cfg.mode === "rect") return { x0: -(C - 1), y0: 0, x1: C - 1, y1: R - 1, fixed: true };
+  if (cfg.mode === "rect") return { x0: -(C - 1), y0: -(R - 1), x1: C - 1, y1: R - 1, fixed: true };
   return { x0: -2, y0: -2, x1: 2, y1: 2, fixed: false };
 }
 function liveStart(cfg, nWorkers) {
@@ -1636,11 +1636,6 @@ function drawLiveFrame(t, prev) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = "#f8f9fb"; ctx.fillRect(0, 0, W, H);
   const px = x => (x - v.x0) * tw, py = y => (y - v.y0) * th;
-  // free rect: row 0 left of the start flag is outside the search
-  if (cfg.mode === "rect" && cfg.rect_anchor !== "corner") {
-    ctx.fillStyle = "#eceef2";
-    ctx.fillRect(px(v.x0), py(0), (0 - v.x0) * tw, th);
-  }
   ctx.strokeStyle = "#e1e4ea"; ctx.lineWidth = 1;
   for (let x = 0; x <= cols; x++) { ctx.beginPath(); ctx.moveTo(x * tw + 0.5, 0); ctx.lineTo(x * tw + 0.5, H); ctx.stroke(); }
   for (let y = 0; y <= rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + 0.5); ctx.lineTo(W, y * th + 0.5); ctx.stroke(); }

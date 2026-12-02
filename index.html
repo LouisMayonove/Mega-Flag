@@ -311,7 +311,7 @@
       <li><b>Edges</b>: each side is sampled (120 points, 3% inside the border) and stored as colour runs <code>[colour, start, end]</code>. Runs shorter than 3.5% of the side are noise and removed.</li>
       <li><b>Matching</b> (<code>adjacency.py</code>): two edges match when they have the same colours in the same order and their boundaries line up within the tolerance.</li>
       <li><b>Search</b> (<code>megaflag.py</code>): dfs/bfs use a shift-invariant state hash to skip states already seen.
-        In rect mode, the web version lets the mega flag sit anywhere in the rectangle. The start flag is the first flag in reading order, so nothing goes above it or to its left in its row.
+        In rect mode, the web version lets the mega flag sit anywhere in the rectangle. The start flag can be anywhere in it: the only condition is that the mega flag, from its highest to its lowest flag and its leftmost to its rightmost, fits in the rectangle.
         The width is checked against the flags placed so far. The Python version pins the start flag to the top-left cell, which misses mega flags that have a gap there.
         That behaviour is still available as "first flag in corner".
         Branch and bound finds each polyomino-shaped arrangement only once (Redelmeier's method). It always branches on the most constrained cell.

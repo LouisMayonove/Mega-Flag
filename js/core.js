@@ -387,9 +387,9 @@ function MegaFlagCore() {
   const DEFAULT_CONFIG = {
     mode: "rect", search: "dfs", reuse_flags: false, max_states: 200000, time_limit: null,
     max_flags: null, max_rows: null, max_cols: null, starts: null, prune: true, group_flags: true,
-    // rect mode: "free" = the mega flag may sit anywhere in a rows x cols window (the
-    // start flag is the first flag in reading order); "corner" = the start flag is
-    // pinned to the top-left cell, as in megaflag.py
+    // rect mode: "free" = the start flag may be anywhere, the mega flag only has to fit in
+    // a rows x cols window (from its highest to its lowest flag, its leftmost to its
+    // rightmost); "corner" = the start flag is pinned to the top-left cell, as in megaflag.py
     rect_anchor: "free",
   };
 
@@ -555,15 +555,13 @@ function MegaFlagCore() {
     }
 
     /** Rect mode, the part of "may a flag go here" that does not depend on the
-     *  other flags. Corner: inside [0, rows) x [0, cols). Free: the start flag
-     *  (0, 0) is the first flag in reading order, so nothing above row 0 and
-     *  nothing left of it in row 0; the width is checked against the bounding
-     *  box as flags are placed (fits / maxCols). */
+     *  other flags. Corner: inside [0, rows) x [0, cols). Free: within rows - 1 / cols - 1
+     *  of the start flag (0, 0) in each direction; the height and width of the mega flag
+     *  are checked against the bounding box as flags are placed (fits / maxRows / maxCols). */
     _inRect(y, x) {
       const rows = this.cfg.max_rows, cols = this.cfg.max_cols;
-      if (y < 0 || y >= rows) return false;
-      if (!this.freeRect) return x >= 0 && x < cols;
-      return x > -cols && x < cols && (y > 0 || x >= 0);
+      if (!this.freeRect) return y >= 0 && y < rows && x >= 0 && x < cols;
+      return y > -rows && y < rows && x > -cols && x < cols;
     }
 
     /* ---------------- frontier search (dfs / bfs) ---------------- */
@@ -613,7 +611,7 @@ function MegaFlagCore() {
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
       const rect = cfg.mode === "rect";
       // free rect: the bounding box width is checked as in center mode
-      const maxCols = rect && !this.freeRect ? null : cfg.max_cols, maxRows = rect ? null : cfg.max_rows;
+      const maxCols = rect && !this.freeRect ? null : cfg.max_cols, maxRows = rect && !this.freeRect ? null : cfg.max_rows;
       const dfs = cfg.search === "dfs";
       const root = this._root(this.codes.indexOf(start));
       const seen = new Set([root.s1 * P2 + root.s2]);
@@ -695,19 +693,29 @@ function MegaFlagCore() {
       const cfg = this.cfg;
       let bound = Infinity;
       if (this.freeRect) {
-        // best over every window position still possible for the current
-        // flags: its allowed cells minus the cells ruled out inside it
-        const R = cfg.max_rows, C = cfg.max_cols;
-        const lo = Math.max(bbox[3] - C + 1, -(C - 1)), hi = Math.min(bbox[2], 0);
-        bound = 0;
-        for (let x0 = lo; x0 <= hi; x0++) {
-          let n = R * C - Math.max(0, -x0);         // row 0 left of the start is forbidden
-          for (const k of excluded) {
-            const x = cellX(k), y = cellY(k);
-            if (x >= x0 && x < x0 + C && y >= 0 && y < R && (y > 0 || x >= 0)) n--;
-          }
-          if (n > bound) bound = n;
+        // best over every window position that still contains the current flags:
+        // its cells minus the cells ruled out inside it (counted with a 2D prefix sum
+        // over the region the windows can cover, offset so the start flag is at (R-1, C-1))
+        const R = cfg.max_rows, C = cfg.max_cols, GW = 2 * C, GH = 2 * R;
+        const ps = this._ps && this._ps.length === (GW + 1) * (GH + 1) ? this._ps.fill(0) : (this._ps = new Int32Array((GW + 1) * (GH + 1)));
+        for (const k of excluded) {
+          const gx = cellX(k) + C, gy = cellY(k) + R;          // 1-based in the prefix grid
+          if (gx >= 1 && gx <= GW && gy >= 1 && gy <= GH) ps[gy * (GW + 1) + gx] += 1;
         }
+        for (let gy = 1; gy <= GH; gy++) for (let gx = 1; gx <= GW; gx++) {
+          const i = gy * (GW + 1) + gx;
+          ps[i] += ps[i - 1] + ps[i - GW - 1] - ps[i - GW - 2];
+        }
+        const sum = (x0, y0) => {                               // excluded cells in the window at (x0, y0)
+          const ax = x0 + C - 1, ay = y0 + R - 1, bx = ax + C, by = ay + R;
+          return ps[by * (GW + 1) + bx] - ps[ay * (GW + 1) + bx] - ps[by * (GW + 1) + ax] + ps[ay * (GW + 1) + ax];
+        };
+        bound = 0;
+        for (let y0 = bbox[1] - R + 1; y0 <= bbox[0]; y0++)
+          for (let x0 = bbox[3] - C + 1; x0 <= bbox[2]; x0++) {
+            const n = R * C - sum(x0, y0);
+            if (n > bound) bound = n;
+          }
       } else if (cfg.mode === "rect") bound = cfg.max_rows * cfg.max_cols - excluded.size;
       else if (cfg.max_rows != null && cfg.max_cols != null) bound = cfg.max_rows * cfg.max_cols;
       if (cfg.max_flags != null) bound = Math.min(bound, cfg.max_flags);
@@ -719,7 +727,7 @@ function MegaFlagCore() {
       const cfg = this.cfg, self = this;
       const rect = cfg.mode === "rect";
       const rows = cfg.max_rows, cols = cfg.max_cols;
-      const boxCols = rect && !this.freeRect ? null : cfg.max_cols, boxRows = rect ? null : cfg.max_rows;
+      const boxCols = rect && !this.freeRect ? null : cfg.max_cols, boxRows = rect && !this.freeRect ? null : cfg.max_rows;
       const reuse = cfg.reuse_flags, prune = cfg.prune;
       const tmask = this.tmask, tcap = this.tcap, TW = this.TW;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
