@@ -269,6 +269,8 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 }
 
 /* ------------------------------------------------------------------ making a mega flag */
+// layouts at least this alike (core.layoutSimilarity) count as one: only the better is listed
+const SIMILAR = 0.5;
 let run = null;          // the current or last search
 // show.base: the grid on the page (before gaps are filled); show.hand: the pinned cells ("x,y"),
 // whose flags stay where they are when a new mega flag is made
@@ -385,23 +387,27 @@ function finishRun(me, ok) {
     const at = new Set(pl.map(([x, y]) => x + "," + y));
     return pl.map(([x, y, c]) => [x, y, core.SIDES.map(s => at.has(x + STEP[s][0] + "," + (y + STEP[s][1])) ? sigOf(c, s) : "").join("|")]);
   };
-  const seen = new Set(), kept = [];
+  const seen = new Set(), all = [];
   for (const r of done) {
     if (r.score !== bestScore) continue;
     for (const pl of r.alts || [r.placements]) {
       const k = core.placementKey(canon(pl));
-      if (seen.has(k)) continue;
-      seen.add(k);
-      // skip near-copies: one flag swapped, added or removed compared with a layout already listed
-      const m = core.layoutCells(canon(pl));
-      if (kept.some(o => core.nearSame(o, m))) continue;
-      kept.push(m); me.ties.push(pl);
+      if (!seen.has(k)) { seen.add(k); all.push(pl); }
     }
   }
+  // the layouts whose joins score best first; a layout too much like a better one already
+  // listed is left out (core.layoutSimilarity, interchangeable flags counting as the same)
+  const pen = new Map(all.map(pl => [pl, core.layoutPenalty(pl, runScoreOf)]));
+  all.sort((a, b) => pen.get(a) - pen.get(b));
+  const group = new Map();
+  for (const g of core.flagGroups(exact, Object.keys(exact))) for (const c of g) group.set(c, g[0]);
+  const keyOf = c => group.get(c) || c, kept = [];
+  for (const pl of all) {
+    const parts = core.layoutParts(pl, keyOf);
+    if (kept.some(o => core.partsSimilarity(o, parts) >= SIMILAR)) continue;
+    kept.push(parts); me.ties.push(pl);
+  }
   if (!me.ties.length && me.best) me.ties.push(me.best.placements);
-  // the layouts whose joins score best first
-  const pen = new Map(me.ties.map(pl => [pl, core.layoutPenalty(pl, runScoreOf)]));
-  me.ties.sort((a, b) => pen.get(a) - pen.get(b));
   me.score = bestScore;
   me.complete = ok && done.length === me.starts.length && done.every(r => r.complete);
   me.stopped = !ok && !me.timedOut;          // the Stop button, not the time running out
@@ -425,7 +431,7 @@ function showTie() {
   drawStage(show.base, null);
   $("#actions").hidden = false;
   $("#ties").hidden = n < 2;
-  $("#tie-label").textContent = `layout ${me.tie + 1} of ${n}${n >= 24 ? "+" : ""}`;
+  $("#tie-label").textContent = `layout ${me.tie + 1} of ${n}`;
   $("#fill").textContent = "Fill the gaps";
   $("#fill").hidden = !show.grid.flat().some(c => !c);
   updateGo();

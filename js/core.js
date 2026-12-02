@@ -346,6 +346,47 @@ function MegaFlagCore() {
     for (const k of b.keys()) if (!a.has(k) && ++diff > 1) return false;
     return true;
   }
+  /**
+   * How alike two layouts ([[x, y, code], ...]) are, from 0 (nothing in common) to 1 (the same):
+   *   flags  the share of flags both use                                       (weight 0.4)
+   *   joins  the share of touching pairs both have: the same flag on the same  (weight 0.4)
+   *          side of the same other flag, wherever the pair sits
+   *   cells  the share of cells holding the same flag                          (weight 0.2)
+   * keyOf(code) maps flags that count as the same (interchangeable ones) to one key.
+   */
+  const SIMILARITY = { flags: 0.4, joins: 0.4, cells: 0.2 };
+  /** What layoutSimilarity compares, worked out once per layout: { flags, joins, cells } as
+   *  sorted arrays of keys (flags may repeat: interchangeable ones share a key). */
+  function layoutParts(pl, keyOf = c => c) {
+    const at = new Map(pl.map(([x, y, c]) => [x + "," + y, keyOf(c)]));
+    const flags = [], joins = [], cells = [];
+    for (const [x, y, c] of pl) {
+      const k = keyOf(c);
+      flags.push(k);
+      cells.push(x + "," + y + "," + k);
+      const r = at.get(x + 1 + "," + y), b = at.get(x + "," + (y + 1));
+      if (r) joins.push(k + ">" + r);
+      if (b) joins.push(k + "^" + b);
+    }
+    return { flags: flags.sort(), joins: joins.sort(), cells: cells.sort() };
+  }
+  /** |a and b| / |a or b| of two sorted arrays (repeats count) */
+  function sortedShare(a, b) {
+    let i = 0, j = 0, both = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { both++; i++; j++; } else if (a[i] < b[j]) i++; else j++;
+    }
+    const all = a.length + b.length - both;
+    return all ? both / all : 1;
+  }
+  /** layoutSimilarity of two layoutParts */
+  function partsSimilarity(a, b) {
+    return SIMILARITY.flags * sortedShare(a.flags, b.flags) + SIMILARITY.joins * sortedShare(a.joins, b.joins) +
+      SIMILARITY.cells * sortedShare(a.cells, b.cells);
+  }
+  function layoutSimilarity(A, B, keyOf = c => c) {
+    return partsSimilarity(layoutParts(A, keyOf), layoutParts(B, keyOf));
+  }
   /** A mega flag's identity: its flags and their positions, wherever it sits. */
   function placementKey(pl) {
     const mx = Math.min(...pl.map(p => p[0])), my = Math.min(...pl.map(p => p[1]));
@@ -1260,7 +1301,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, crop, edgesMatch, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, crop, edgesMatch, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }
