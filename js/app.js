@@ -372,12 +372,12 @@ function finishRun(me, ok) {
   if (!done.length && !me.best) { setStatus("Stopped before anything was found."); return; }
   const bestScore = Math.max(me.best ? me.best.score : 0, ...done.map(r => r.score));
   // every distinct mega flag with the best score, from all start flags. Interchangeable flags
-  // (same neighbours on every side) swapping places do not make another layout: layouts are
-  // compared with each flag replaced by the first flag of its group.
+  // (same exact neighbours on every side; rough matches do not count) swapping places do not
+  // make another layout: layouts are compared with each flag replaced by the first of its group.
   const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough).rough;
-  const adj = adjacency(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough);
+  const exact = adjacency(me.cfg.strictness, me.cfg.flag_set, false);
   const groupOf = new Map();
-  for (const g of core.flagGroups(adj, Object.keys(adj), rough)) for (const c of g) groupOf.set(c, g[0]);
+  for (const g of core.flagGroups(exact, Object.keys(exact), null)) for (const c of g) groupOf.set(c, g[0]);
   const canon = pl => pl.map(([x, y, c]) => [x, y, groupOf.get(c) || c]);
   const seen = new Set(), kept = [];
   for (const r of done) {
