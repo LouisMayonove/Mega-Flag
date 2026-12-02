@@ -342,3 +342,5 @@ h3 .reset-link { margin-left: auto; }
 
 .rv-bar .sim { gap: 6px; font-size: .85rem; }
 .rv-bar .sim input[type=range] { width: 110px; }
+
+.pill.reused { background: #e3f4e8; color: #1e6b3a; }

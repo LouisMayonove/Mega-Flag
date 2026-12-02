@@ -8,7 +8,8 @@
  *              does not count), 0 = perfect match;
  * complexity = c / (c + 2) with c = 0.5 * (colours - 1) + 0.35 * boundary length
  *              (in flag heights) + 0.3 * (regions - 1) + 0.8 * thinness of slivers,
- *              measured on the drawn design, 0 = plain field;
+ *              measured on the drawn design, + 0.6 for free-form layouts (blocks,
+ *              nearest edge) which look less like a flag; 0 = plain field;
  * a (0..1) is the simplicity weight. a = 0 keeps the most accurate design (the
  * simplest among equally accurate ones); larger a accepts edges that differ
  * from the neighbours in exchange for simpler flags.
@@ -34,8 +35,11 @@
  * Gaps are filled most constrained first; fictional neighbours count as
  * neighbours for the gaps filled after them.
  */
-function MegaFlagFictional(core, PAL) {
+function MegaFlagFictional(core, PAL, hooks) {
+  // hooks.gridOf(code): a real flag's 24 x 36 letter grid (for scoring designs built on it);
+  // hooks.drawReal(ctx, code, x, y, w, h, style): draw a real flag in the page's view style
   "use strict";
+  hooks = hooks || {};
   const SIDES = core.SIDES, OPP = core.OPPOSITE;
   const STEP = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
   const VW = 180, VH = 120;                 // verification canvas (3:2)
@@ -338,7 +342,7 @@ function MegaFlagFictional(core, PAL) {
                  tri: "hoist triangle", band: "hoist band", bend: "diagonal bend", grid: "rectangular blocks" };
   const CORNER = { tl: ["top", "left"], tr: ["top", "right"], bl: ["bottom", "left"], br: ["bottom", "right"] };
   const CORNER_NAME = { tl: "top-left", tr: "top-right", bl: "bottom-left", br: "bottom-right" };
-  const kindOf = d => (d.kind === "h" && d.stripes.length === 1 ? "plain field" : KIND[d.kind]) +
+  const kindOf = d => (d.kind === "real" ? `${hooks.nameOf ? hooks.nameOf(d.code) : d.code} as a base` : d.kind === "h" && d.stripes.length === 1 ? "plain field" : KIND[d.kind]) +
     (d.emblem ? " with an emblem" : "") + (d.canton ? `, Union Jack canton (${CORNER_NAME[d.canton]})` : "");
   // canton rectangle as fractions of the flag: a quarter, in the given corner
   const cantonRect = c => [c[1] === "l" ? 0 : 0.5, c[0] === "t" ? 0 : 0.5, 0.5, 0.5];
@@ -404,7 +408,24 @@ function MegaFlagFictional(core, PAL) {
     }
     ctx.closePath(); ctx.fill();
   }
-  function drawDesign(ctx, d, x, y, w, h) {
+  const LETTERS = "ROYGBWKLMPV";
+  function drawLetterGrid(ctx, g, w, h) {
+    const gh = g.length, gw = g[0].length;
+    for (let r = 0; r < gh; r++) {
+      const y0 = Math.round(r / gh * h), y1 = Math.round((r + 1) / gh * h);
+      let c0 = 0;
+      for (let c = 1; c <= gw; c++) {
+        if (c < gw && g[r][c] === g[r][c0]) continue;      // one rectangle per run of a row
+        const k = LETTERS.indexOf(g[r][c0]);
+        if (k >= 0) {
+          ctx.fillStyle = rgb(core.NAMES[k]);
+          ctx.fillRect(Math.round(c0 / gw * w), y0, Math.round(c / gw * w) - Math.round(c0 / gw * w) + 0.5, y1 - y0 + 0.5);
+        }
+        c0 = c;
+      }
+    }
+  }
+  function drawDesign(ctx, d, x, y, w, h, style) {
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
     ctx.translate(x, y);
@@ -425,6 +446,11 @@ function MegaFlagFictional(core, PAL) {
       for (const [c, a, b] of hz.mid) rect(c, 0, a, 1, b);         // horizontal bar
       if (!v.mid.length && v.a !== v.b) { rect(q[0], v.a, 0, v.b, hz.a); rect(q[2], v.a, hz.b, v.b, 1); }
       if (!hz.mid.length && hz.a !== hz.b) { rect(q[0], 0, hz.a, v.a, hz.b); rect(q[1], v.b, hz.a, 1, hz.b); }
+    } else if (d.kind === "real") {
+      // a real flag as the base (with a canton on top): the page draws it in its view style;
+      // for scoring, its simplified letter grid
+      if (style && hooks.drawReal) hooks.drawReal(ctx, d.code, 0, 0, w, h, style);
+      else drawLetterGrid(ctx, hooks.gridOf(d.code), w, h);
     } else if (d.kind === "grid") {
       const C = d.xs.length - 1;
       d.cells.forEach((c, i) => rect(c, d.xs[i % C], d.ys[Math.floor(i / C)], d.xs[i % C + 1], d.ys[Math.floor(i / C) + 1]));
@@ -552,7 +578,7 @@ function MegaFlagFictional(core, PAL) {
       if (t < 0.16) thin += (0.16 - t) / 0.16;
     }
     const c = 0.5 * Math.max(0, colours - 1) + 0.35 * length + 0.3 * Math.max(0, regions - 1) + 0.8 * thin;
-    return c / (c + 2);
+    return c;                                    // raw; normalised to 0..1 with the layout prior
   }
   /** share of the required edge whose colour is not found within +-tol on the design's edge */
   function sideMismatch(have, want, tol) {
@@ -597,7 +623,7 @@ function MegaFlagFictional(core, PAL) {
     if (half === "start") part[0][1] = 0; else part[part.length - 1][2] = 1;
     return part;
   }
-  function candidatesFor(orig, tol, pick, r, cantons, openSides) {
+  function candidatesFor(orig, tol, pick, r, cantons, openSides, realBases) {
     // A Union Jack half-edge can only be reproduced by a canton: every other design sees that
     // half as a continuation of the rest of the edge (it is then scored as a mismatch there),
     // instead of extruding its thin red, white and blue runs across the flag.
@@ -655,6 +681,9 @@ function MegaFlagFictional(core, PAL) {
         for (const f of [fitH, fitV, fitQuad]) bases.push(f(req, tol, pick));
         for (const f of [fitTri, fitBand, fitBend]) bases.push(...f(req, pick));
         bases.push(fitGrid(req, 3, 2), fitGrid(req, 4, 3), fitNearest(req));
+        // real flags whose edges match the sides outside the canton (e.g. the Netherlands
+        // with a Union Jack in a corner)
+        if (realBases) bases.push(...realBases(req));
         for (const b of bases) if (b) add({ ...b, canton: corner });
       }
     }
@@ -667,7 +696,10 @@ function MegaFlagFictional(core, PAL) {
 
   /**
    * grid: rows of codes (null = gap).
-   * opts: {level, tolerance, params, simplicity (0..1), cantons (bool), edgesOf(code) -> {side: runs}}.
+   * opts: {level, tolerance, params, simplicity (0..1), cantons (bool), edgesOf(code) -> {side: runs},
+   *        real: {codes, reuse (bool), allowSelf}: real flags to use again first, and as canton bases}.
+   * First wave: real flags used again wherever one matches every placed neighbour exactly.
+   * Second wave: fictional flags.
    * Returns {grid, fakes: [ids], unfilled: [{x, y, reason}]}.
    */
   async function fillGaps(grid, opts, onProgress) {
@@ -679,6 +711,67 @@ function MegaFlagFictional(core, PAL) {
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (!cur[y][x]) pending.add(y * cols + x);
     const total = pending.size;
     let n = 0;
+
+    // ---- first wave: real flags used again, wherever one matches every placed neighbour ----
+    const reused = [];
+    const real = opts.real;
+    if (real && real.reuse) {
+      const uses = new Map();
+      for (const row of cur) for (const c of row) if (c) uses.set(c, (uses.get(c) || 0) + 1);
+      const fitsAt = k => {                    // real flags matching all neighbours of gap k
+        const x = k % cols, y = Math.floor(k / cols), need = [], nbs = [], toGaps = [];
+        for (const s of SIDES) {
+          const nx = x + STEP[s][0], ny = y + STEP[s][1];
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          if (!cur[ny][nx]) { toGaps.push(s); continue; }
+          const e = edgesOf(cur[ny][nx])[OPP[s]];
+          if (e == null) return { n: -1, list: [] };
+          need.push([s, e]); nbs.push(cur[ny][nx]);
+        }
+        if (!need.length) return { n: 0, list: [] };
+        const list = real.codes.filter(c => {
+          if (!real.allowSelf && nbs.includes(c)) return false;
+          const own = opts.edgesOf(c);
+          // a flag that allows nothing on a side would leave the gap there unfillable
+          return need.every(([s, e]) => core.edgesMatch(own[s], e, opts.tolerance)) && toGaps.every(s => own[s] != null);
+        });
+        return { n: need.length, list };
+      };
+      const cache = new Map();
+      for (const k of pending) cache.set(k, fitsAt(k));
+      for (;;) {
+        let bestK = -1;
+        for (const [k, v] of cache) if (v.list.length && (bestK < 0 || v.n > cache.get(bestK).n || (v.n === cache.get(bestK).n && k < bestK))) bestK = k;
+        if (bestK < 0) break;
+        // the least used of the matching flags, so the reuse is spread out
+        const list = cache.get(bestK).list;
+        let code = list[0];
+        for (const c of list) if ((uses.get(c) || 0) < (uses.get(code) || 0)) code = c;
+        const x = bestK % cols, y = Math.floor(bestK / cols);
+        cur[y][x] = code; uses.set(code, (uses.get(code) || 0) + 1);
+        reused.push({ x, y, code });
+        pending.delete(bestK); cache.delete(bestK);
+        for (const s of SIDES) {               // the neighbours' options changed
+          const nk = (y + STEP[s][1]) * cols + x + STEP[s][0];
+          if (cache.has(nk)) cache.set(nk, fitsAt(nk));
+        }
+        n++;
+        if (onProgress && n % 8 === 0) { onProgress(n, total); await new Promise(res => setTimeout(res, 0)); }
+      }
+    }
+    // real flags as a base under a canton: the simplest few whose edges match `req` exactly
+    const realBases = real && real.codes ? req => {
+      const sides = SIDES.filter(s => req[s]);
+      return real.codes.filter(c => {
+        const g = hooks.gridOf && hooks.gridOf(c);
+        if (!g || g.some(row => row.includes("."))) return false;      // shaped flags
+        const own = opts.edgesOf(c);
+        return sides.every(s => core.edgesMatch(own[s], req[s], opts.tolerance));
+      }).sort((a, b) => SIDES.reduce((t, s) => t + (opts.edgesOf(a)[s] || []).length, 0) - SIDES.reduce((t, s) => t + (opts.edgesOf(b)[s] || []).length, 0))
+        .slice(0, 6).map(code => ({ kind: "real", code }));
+    } : null;
+
+    // ---- second wave: fictional flags ----
     while (pending.size) {
       // most constrained gap first (ties: reading order)
       let pickCell = -1, pickReq = null, pickN = -1;
@@ -711,27 +804,41 @@ function MegaFlagFictional(core, PAL) {
         const nx = x + STEP[s][0], ny = y + STEP[s][1];
         return nx >= 0 && ny >= 0 && nx < cols && ny < rows && pending.has(ny * cols + nx);
       }));
-      const cands = candidatesFor(pickReq, opts.tolerance, pick, r, opts.cantons, openSides), scores = scoreDesigns(cands, opts.level, opts.params);
+      const cands = candidatesFor(pickReq, opts.tolerance, pick, r, opts.cantons, openSides, realBases), scores = scoreDesigns(cands, opts.level, opts.params);
       const plain = new Map();                         // designs without a canton -> {mis, cx}
-      cands.forEach((d, i) => { if (!d.canton) plain.set(JSON.stringify(d), { mis: mismatch(scores[i].edges, pickReq, opts.tolerance), cx: scores[i].cx }); });
+      // free-form layouts look less like a flag than stripes, bands or a real flag of the
+      // same measured complexity: a small extra cost for being an unusual layout
+      // (blocks, nearest edge); a hoist band or triangle is one more element than plain stripes;
+      // a real flag is the most flag-like base and wins ties
+      const PRIOR = { grid: 0.6, nearest: 0.6, band: 0.2, tri: 0.2, real: -0.02 };
+      const withPrior = d => PRIOR[d.kind] || 0;
+      const cxOf = (d, raw) => { const c = raw + withPrior(d); return c / (c + 2); };
+      cands.forEach((d, i) => { if (!d.canton) plain.set(JSON.stringify(d), { mis: mismatch(scores[i].edges, pickReq, opts.tolerance), cx: cxOf(d, scores[i].cx) }); });
+      // bases of canton designs that are not candidates themselves (real flags): scored for comparison only
+      const missing = [];
+      for (const d of cands) if (d.canton) { const { canton, ...base } = d; if (!plain.has(JSON.stringify(base))) missing.push(base); }
+      if (missing.length) scoreDesigns(missing, opts.level, opts.params).forEach((sc, i) =>
+        plain.set(JSON.stringify(missing[i]), { mis: mismatch(sc.edges, pickReq, opts.tolerance), cx: cxOf(missing[i], sc.cx) }));
       for (let i = 0; i < cands.length; i++) {
         const d = cands[i];
         let mis, cx;
         if (d.canton) {
           // a canton needs a reason: a neighbour shows a Union Jack where the canton touches it.
-          // At least one side it touches matches that neighbour almost exactly (a run pattern this
-          // busy only matches a real Union Jack), and the whole design matches better than without
+          // At least one side it touches is a Union Jack half-edge (see ujHalf) that the canton
+          // reproduces closely (88%: ensigns draw it in slightly different proportions), and the
+          // whole design matches better than without
           // the canton; the other side it touches counts as ordinary mismatch. It is scored with
           // the complexity of the design without it, so it can never win by hiding complexity.
           const { canton, ...base } = d, b = plain.get(JSON.stringify(base));
           const touched = CORNER[canton].filter(s => pickReq[s]);
-          if (!b || !touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) <= 0.02 &&
+          if (!b || !touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) <= 0.12 && ujHalf(pickReq[s]) &&
                                          pickReq[s].length >= 4)) continue;
           mis = mismatch(scores[i].edges, pickReq, opts.tolerance);
           if (mis >= b.mis - 0.02) continue;
           cx = b.cx;
         } else ({ mis, cx } = plain.get(JSON.stringify(d)));
         const cost = (1 - a) * mis + a * cx + 1e-4 * cx;
+        if (opts.trace) opts.trace({ x, y, kind: d.kind, code: d.code, canton: d.canton, mis, cx, cost });
         if (!best || cost < best.cost - 1e-9) best = { d, cost, cx };
       }
       if (best) {
@@ -746,13 +853,14 @@ function MegaFlagFictional(core, PAL) {
       n++;
       if (onProgress && n % 2 === 0) { onProgress(n, total); await new Promise(res => setTimeout(res, 0)); }
     }
-    return { grid: cur, fakes, unfilled };
+    return { grid: cur, fakes, unfilled, reused };
   }
 
   return {
     fillGaps,
     isFake: c => typeof c === "string" && c[0] === "~",
     get: id => registry.get(id),
-    draw: (ctx, id, x, y, w, h) => { const f = registry.get(id); if (f) drawDesign(ctx, f.design, x, y, w, h); },
+    draw: (ctx, id, x, y, w, h, style = "original") => { const f = registry.get(id); if (f) drawDesign(ctx, f.design, x, y, w, h, style); },
+    baseCode: id => { const f = registry.get(id); return f && f.design.kind === "real" ? f.design.code : null; },
   };
 }

@@ -34,7 +34,11 @@ function h(tag, attrs, ...kids) {
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const rgbCss = n => n === core.NONE ? "transparent" : `rgb(${PAL[n].join(",")})`;
 const fmt = n => n.toLocaleString("en-US");
-const Fictional = MegaFlagFictional(core, PAL);
+const Fictional = MegaFlagFictional(core, PAL, {
+  gridOf: c => fdata(c) && fdata(c).grid,
+  nameOf: c => DB.flags[c] ? DB.flags[c].name : c,
+  drawReal: (ctx, c, x, y, w, h, style) => drawFlag(ctx, c, style, x, y, w, h),
+});
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function canvas(w, hgt) { const c = document.createElement("canvas"); c.width = w; c.height = hgt; return c; }
@@ -223,7 +227,7 @@ function simplifiedCanvas(c, w, hgt, level) {
 }
 /** Draw one flag tile; images must already be loaded (ensureImgs). */
 function drawFlag(ctx, c, style, x, y, w, hgt, level = state.strictness) {
-  if (Fictional.isFake(c)) { Fictional.draw(ctx, c, x, y, w, hgt); return; }   // already in palette colours
+  if (Fictional.isFake(c)) { Fictional.draw(ctx, c, x, y, w, hgt, style); return; }
   if (style === "pixel" || (style === "simplified" && !canRead)) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(pixelCanvas(c, level), x, y, w, hgt);
@@ -1063,7 +1067,7 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 /* ------------------------------------------------------------------ */
 /* result viewer (search results and gallery)                          */
 /* ------------------------------------------------------------------ */
-const rvPrefs = { style: "original", codes: false, lines: true, size: 300, simplicity: 0.3, cantons: true };
+const rvPrefs = { style: "original", codes: false, lines: true, size: 300, simplicity: 0.3, cantons: true, reuse: true };
 function asText(grid) {
   const w = Math.max(2, ...grid.flat().map(c => c ? c.length : 2));
   return grid.map(r => r.map(c => (c || "..").padEnd(w)).join(" ")).join("\n");
@@ -1079,11 +1083,13 @@ function mountResult(box, res) {
   const filled = res.filled;                    // {grid, fakes, unfilled} once gaps are filled
   const grid = filled ? filled.grid : res.grid;
   const approx = filled ? filled.fakes.filter(id => !Fictional.get(id).exact).length : 0;
+  const reusedAt = new Set(filled ? filled.reused.map(u => u.y + "," + u.x) : []);
   const info = h("div", { class: "rv-info" },
     h("span", null, h("b", null, score), " flags"),
     h("span", null, `${rows} × ${cols}`),
     ...(res.info || []).map(([k, v]) => h("span", { class: "muted" }, `${k}: `, h("span", { style: "color:var(--text)" }, v))),
     res.complete === true ? h("span", { class: "pill" }, "exhaustive") : res.complete === false ? h("span", { class: "pill warn" }, "stopped early") : null,
+    filled && filled.reused.length ? h("span", { class: "pill reused", title: "Real flags used again where they match all their neighbours" }, `+ ${filled.reused.length} reused`) : null,
     filled ? h("span", { class: "pill fict" }, `+ ${filled.fakes.length} fictional`) : null,
     filled && approx ? h("span", { class: "pill warn", title: "Edges that do not fully match their neighbours: the simplicity setting accepted a simpler design" },
       `${approx} approximate`) : null,
@@ -1093,6 +1099,7 @@ function mountResult(box, res) {
     btnFill.disabled = true; btnFill.textContent = "Filling…"; simInput.disabled = true;
     res.filled = await Fictional.fillGaps(res.grid, {
       level: res.strictness, tolerance: state.tolerance, params: state.appliedParams, simplicity: rvPrefs.simplicity, cantons: rvPrefs.cantons,
+      real: { codes: setCodes(), reuse: rvPrefs.reuse, allowSelf: state.allowSelf },
       edgesOf: c => fdata(c).edges[res.strictness],
     }, (n, t) => { btnFill.textContent = `Filling… ${n}/${t}`; });
     mountResult(box, res);
@@ -1107,6 +1114,8 @@ function mountResult(box, res) {
     title: "Balance between fictional flags whose edges match their neighbours exactly and simpler fictional flags",
     oninput: e => { simValue.textContent = simLabel(+e.target.value); },
     onchange: e => { rvPrefs.simplicity = +e.target.value; if (res.filled) fill(); } });
+  const chkReuse = gaps ? h("label", { class: "check", title: "Before making fictional flags, fill every gap where a real flag matches all its neighbours with that flag again" },
+    h("input", { type: "checkbox", checked: rvPrefs.reuse, onchange: e => { rvPrefs.reuse = e.target.checked; if (res.filled) fill(); } }), "reuse real flags first") : null;
   const chkCanton = gaps ? h("label", { class: "check", title: "Let fictional flags have a Union Jack canton in one corner, where the edges it touches allow it" },
     h("input", { type: "checkbox", checked: rvPrefs.cantons, onchange: e => { rvPrefs.cantons = e.target.checked; if (res.filled) fill(); } }), "Union Jack canton") : null;
   const simBox = gaps ? h("label", { class: "check sim", title: simInput.title }, "accurate", simInput, "simple", h("span", { class: "muted" }, " · "), simValue) : null;
@@ -1118,7 +1127,7 @@ function mountResult(box, res) {
       fict[id] = { name: f.name, design: f.design, edges: f.edges, exact_match: f.exact,
                    edge_mismatch: Math.round(f.mismatch * 1000) / 1000, complexity: Math.round(f.complexity * 1000) / 1000 };
     }
-    return { ...res.json, grid_with_fictional: grid, fictional_simplicity: rvPrefs.simplicity, fictional_cantons: rvPrefs.cantons, fictional: fict, unfilled_gaps: filled.unfilled };
+    return { ...res.json, grid_with_fictional: grid, reused_flags: filled.reused, fictional_simplicity: rvPrefs.simplicity, fictional_cantons: rvPrefs.cantons, fictional: fict, unfilled_gaps: filled.unfilled };
   };
   const seg = h("div", { class: "seg" }, ["original", "simplified", "pixel"].map(v =>
     h("button", { "data-v": v, class: rvPrefs.style === v ? "on" : null, onclick: () => { rvPrefs.style = v; mountResult(box, res); } }, v)));
@@ -1127,12 +1136,12 @@ function mountResult(box, res) {
   const sizeSel = h("select", { onchange: e => { rvPrefs.size = +e.target.value; } },
     [150, 300, 600].map(v => h("option", { value: v, selected: rvPrefs.size === v }, `${v} px / flag`)));
   const btnPng = h("button", { class: "btn", onclick: async () => {
-    const cv = await renderMega(grid, rvPrefs.style, rvPrefs.size, res.strictness, false, rvPrefs.lines);
+    const cv = await renderMega(grid, rvPrefs.style, rvPrefs.size, res.strictness, false, rvPrefs.lines, 1, reusedAt);
     cv.toBlob(b => download((res.filename || "megaflag") + (filled ? "_fictional" : "") + `_${rvPrefs.style}_${rvPrefs.size}.png`, b));
   } }, "Download PNG");
   const btnJson = res.json ? h("button", { class: "btn", onclick: () =>
     download((res.filename || "megaflag") + (filled ? "_fictional" : "") + ".json", new Blob([JSON.stringify(jsonOut(), null, 1)], { type: "application/json" })) }, "Download JSON") : null;
-  const bar = h("div", { class: "rv-bar" }, seg, chkCodes, chkLines, btnFill, simBox, chkCanton, h("span", { class: "grow" }), sizeSel, btnPng, btnJson);
+  const bar = h("div", { class: "rv-bar" }, seg, chkCodes, chkLines, btnFill, chkReuse, simBox, chkCanton, h("span", { class: "grow" }), sizeSel, btnPng, btnJson);
   const stage = h("div", { class: "rv-stage" });
   const pre = h("pre", null, asText(grid));
   box.append(info, bar, stage, pre);
@@ -1140,7 +1149,7 @@ function mountResult(box, res) {
   async function draw() {
     const avail = Math.max(stage.clientWidth - 24, 200);
     tw = Math.max(16, Math.min(150, Math.floor(avail / cols)));
-    const cv = await renderMega(grid, rvPrefs.style, tw, res.strictness, rvPrefs.codes, rvPrefs.lines, devicePixelRatio || 1);
+    const cv = await renderMega(grid, rvPrefs.style, tw, res.strictness, rvPrefs.codes, rvPrefs.lines, devicePixelRatio || 1, reusedAt);
     cv.style.width = cols * tw + "px";
     stage.innerHTML = "";
     stage.append(cv);
@@ -1155,6 +1164,7 @@ function mountResult(box, res) {
           (f.exact ? "edges match every neighbour" : `approximate: ${Math.round(f.mismatch * 100)}% of its shared edges differ`) +
           `<br>simplicity: ${Math.round((1 - f.complexity) * 100)}%<br>${where}`, ev);
       }
+      else if (c && reusedAt.has(y + "," + x)) showTip(`<b>${esc(name(c))}</b> (${c})<br>reused: used again to fill a gap<br>${where}`, ev);
       else if (c) showTip(`<b>${esc(name(c))}</b> (${c})<br>${where}`, ev);
       else showTip(`<span class="tt-muted">gap</span>${filled ? "<br>could not be filled" : ""}`, ev);
     });
@@ -1162,9 +1172,9 @@ function mountResult(box, res) {
   }
   draw();
 }
-async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1) {
+async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1, reusedAt = null) {
   const rows = grid.length, cols = grid[0].length, th = Math.round(tw * 2 / 3);
-  const codes = grid.flat().filter(Boolean);
+  const codes = grid.flat().filter(Boolean).map(c => Fictional.isFake(c) ? Fictional.baseCode(c) : c).filter(Boolean);
   if (style !== "pixel") await ensureImgs(codes);
   const cv = canvas(Math.round(cols * tw * scale), Math.round(rows * th * scale));
   const ctx = cv.getContext("2d");
@@ -1182,9 +1192,11 @@ async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1)
     const dash = Math.max(2, tw / 30);
     ctx.lineWidth = Math.max(1.5, tw / 75);
     grid.forEach((row, y) => row.forEach((c, x) => {
-      if (!Fictional.isFake(c)) return;
+      const reused = reusedAt && reusedAt.has(y + "," + x);
+      if (!Fictional.isFake(c) && !reused) return;
       const i = ctx.lineWidth;
-      const dark = Fictional.get(c).exact ? "rgba(20,33,61,.95)" : "rgba(244,114,48,.95)";   // orange: approximate
+      // green: a real flag used again; dark: fictional; orange: fictional, edges approximate
+      const dark = reused ? "rgba(30,140,70,.95)" : Fictional.get(c).exact ? "rgba(20,33,61,.95)" : "rgba(244,114,48,.95)";
       for (const [colour, offset] of [[dark, 0], ["rgba(255,255,255,.95)", dash]]) {
         ctx.setLineDash([dash, dash]); ctx.lineDashOffset = offset; ctx.strokeStyle = colour;
         ctx.strokeRect(x * tw + i, y * th + i, tw - 2 * i, th - 2 * i);
@@ -1232,7 +1244,7 @@ function initSearch() {
     setSeg("s-mode", "rect"); setSeg("s-search", "bnb"); setSeg("s-anchor", "free");
     syncModeFields(true);
     $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
-    $("#s-reuse").checked = false; $("#s-prune").checked = true; $("#s-group").checked = true;
+    $("#s-prune").checked = true; $("#s-group").checked = true;
     $("#s-live").checked = true; $("#s-slow").value = "0";
     $("#s-workers").value = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2));
     updateCli();
@@ -1257,7 +1269,7 @@ function getCfg() {
   const ms = numOrNull($("#s-states").value);
   return {
     flag_set: state.set, strictness: state.strictness, mode: sState.mode, search: sState.search, rect_anchor: sState.anchor,
-    reuse_flags: $("#s-reuse").checked, max_states: ms ? ms : null, time_limit: numOrNull($("#s-time").value) || null,
+    reuse_flags: false, max_states: ms ? ms : null, time_limit: numOrNull($("#s-time").value) || null,
     max_flags: numOrNull($("#s-maxflags").value), max_rows: numOrNull($("#s-rows").value), max_cols: numOrNull($("#s-cols").value),
     starts: starts.length ? starts : null, workers: Math.max(1, numOrNull($("#s-workers").value) || 1),
     prune: $("#s-prune").checked, group_flags: $("#s-group").checked, verbose: false,
@@ -1654,7 +1666,7 @@ function loadIntoSearch(c) {
   $("#s-rows").value = c.max_rows ?? ""; $("#s-cols").value = c.max_cols ?? "";
   $("#s-states").value = c.max_states ?? 0; $("#s-time").value = c.time_limit ?? "";
   $("#s-maxflags").value = c.max_flags ?? ""; $("#s-starts").value = (c.starts || []).join(" ");
-  $("#s-reuse").checked = !!c.reuse_flags; $("#s-prune").checked = c.prune !== false; $("#s-group").checked = c.group_flags !== false;
+  $("#s-prune").checked = c.prune !== false; $("#s-group").checked = c.group_flags !== false;
   dirty.add("flags"); dirty.add("colours"); dirty.add("matching"); dirty.add("gallery");
   showTab("search");
   invalidate("search");
