@@ -269,8 +269,9 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 }
 
 /* ------------------------------------------------------------------ making a mega flag */
-// layouts at least this alike (core.layoutSimilarity) count as one: only the better is listed
-const SIMILAR = 0.5;
+// At most this many layouts are listed: those at least as alike (core.layoutSimilarity) as a
+// limit chosen for it count as one, and only the better of them is listed
+const MAX_LAYOUTS = 100;
 let run = null;          // the current or last search
 // show.base: the grid on the page (before gaps are filled); show.hand: the pinned cells ("x,y"),
 // whose flags stay where they are when a new mega flag is made
@@ -401,12 +402,27 @@ function finishRun(me, ok) {
   all.sort((a, b) => pen.get(a) - pen.get(b));
   const group = new Map();
   for (const g of core.flagGroups(exact, Object.keys(exact))) for (const c of g) group.set(c, g[0]);
-  const keyOf = c => group.get(c) || c, kept = [];
-  for (const pl of all) {
-    const parts = core.layoutParts(pl, keyOf);
-    if (kept.some(o => core.partsSimilarity(o, parts) >= SIMILAR)) continue;
-    kept.push(parts); me.ties.push(pl);
+  const keyOf = c => group.get(c) || c, parts = all.map(pl => core.layoutParts(pl, keyOf));
+  // the similarity limit adapts: the highest (in steps of 5%) that lists MAX_LAYOUTS at most
+  const pick = limit => {
+    const kept = [];
+    for (let i = 0; i < all.length; i++) {
+      if (kept.some(k => core.partsSimilarity(parts[k], parts[i]) >= limit)) continue;
+      kept.push(i);
+      if (kept.length > MAX_LAYOUTS) return null;     // too many at this limit
+    }
+    return kept;
+  };
+  // binary search over 5%, 10% ... 95% (a lower limit lists fewer layouts)
+  let kept = all.length <= MAX_LAYOUTS ? all.map((_, i) => i) : null;
+  if (!kept) {
+    let lo = 1, hi = 19;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, k = pick(mid / 20);
+      if (k) { kept = k; lo = mid + 1; } else hi = mid - 1;
+    }
   }
+  me.ties = (kept || all.map((_, i) => i).slice(0, MAX_LAYOUTS)).map(i => all[i]);
   if (!me.ties.length && me.best) me.ties.push(me.best.placements);
   me.score = bestScore;
   me.complete = ok && done.length === me.starts.length && done.every(r => r.complete);
