@@ -953,17 +953,18 @@ function MegaFlagCore() {
   // data/profiles.js: per flag and side, `samples` colours read at two depths. A score from 0 to
   // 1 says how well two touching sides match; flags can touch where it reaches the threshold.
   const SCORE = {
-    near: 12,       // colour distance (OKLab x 100) at which a sample counts half
+    near: 15,       // colour distance (OKLab x 100) at which a sample counts half
     window: 2,      // a sample may be compared with samples this many places away (2 of 40: 5%)
     corner: 0.1,    // samples within this share of either end count less...
     cornerWeight: 0.25, // ...down to this weight at the very end
     plain: 8,       // a side is plain when its samples are this close to their mean colour
     change: 15,     // a colour change between two samples, for the gradient
     gradient: 0.8,  // score of a plain side next to a side mixing its colour with one other
-    // stripes that do not line up: points off per sample (of the side's length) between a colour
-    // change and the nearest one on the other side, counting at most 3 samples per change
-    // (further apart, the colours themselves already disagree)
-    shift: 1, shiftCap: 3,
+    // the shape of the side: points off per sample (of the side's length) between a colour
+    // change and the nearest one on the other side, counting at most 5 samples per change, so
+    // stripes that do not line up, or a cross reaching the side next to a plain one, cost more
+    // than a different shade
+    shift: 2, shiftCap: 5,
     // weight of lightness in the colour distance: low, so that light blue goes with blue and
     // maroon with red, colours that differ mostly in lightness
     lightness: 0.35,
@@ -1103,11 +1104,16 @@ function MegaFlagCore() {
     return m;
   }
   /** Gradient: a plain side next to a side that alternates between that colour and one other
-   *  (3 colour changes or more): SCORE.gradient, else 0. Lightness at full weight: black is not
+   *  (see below): SCORE.gradient, else 0. Lightness at full weight: black is not
    *  dark green, even when relaxed matching puts maroon with red. */
   function gradientScore(plain, mixed) {
     const c = plain.plain;
-    if (!c || mixed.plain || mixed.changes < 3) return 0;
+    // a mix: at least 3 colour changes, and no colour over 30% of the side in one piece
+    // (three plain stripes, as in Nigeria, are not a mix)
+    const cuts = mixed.cuts;
+    if (!c || mixed.plain || !cuts || cuts.length < 3) return 0;
+    const ends = [0, ...cuts, mixed.n];
+    for (let k = 1; k < ends.length; k++) if (ends[k] - ends[k - 1] > mixed.n * 0.3) return 0;
     const near2 = SCORE.near * SCORE.near, far = [];
     let same = 0;
     for (let i = 0; i < mixed.n; i++) {

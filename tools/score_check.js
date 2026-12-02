@@ -31,6 +31,11 @@ const REFERENCE = [
   ["th", "right", "cr", false, "Thailand next to Costa Rica: colours swapped"],
   ["de", "right", "ee", false, "Germany next to Estonia: different stripes"],
   ["jp", "right", "bd", false, "Japan's white next to Bangladesh's green"],
+  ["tj", "bottom", "sa", true, "Tajikistan's green next to Saudi Arabia's darker green"],
+  ["tj", "bottom", "dm", false, "Tajikistan's plain green next to Dominica's cross reaching the side"],
+  ["tj", "bottom", "ng", false, "Tajikistan's plain green next to Nigeria's three stripes (not a gradient)"],
+  ["sc", "right", "tj", false, "Seychelles' equal thirds next to Tajikistan's 2:3:2 stripes"],
+  ["sc", "right", "hu", true, "Seychelles' equal thirds next to Hungary's"],
 ];
 
 const codes = DB.sets[set].filter(c => PR.flags[c]);
@@ -58,6 +63,8 @@ for (const [a, s, b, want, why] of REFERENCE) {
   const v = core.pairScore(T, a, s, b);
   const others = codes.filter(o => o !== a).map(o => core.pairScore(T, a, s, o)).sort((x, y) => y - x);
   const rank = others.findIndex(x => x <= v + 1e-9) + 1;
-  const ok = (v >= threshold || adj[a][s].includes(b)) === want;
-  console.log(`  ${ok ? "ok " : "BAD"} ${want ? "should   " : "shouldn't"} ${v.toFixed(2)} rank ${rank}/${others.length}  ${why}`);
+  // a side with nothing above the threshold takes its best match: that does not make it a match
+  const weak = v < threshold && adj[a][s].includes(b);
+  const ok = want ? v >= threshold || weak : v < threshold;
+  console.log(`  ${ok ? "ok " : "BAD"} ${want ? "should   " : "shouldn't"} ${v.toFixed(2)} rank ${rank}/${others.length}  ${why}${weak ? " (a best match)" : ""}`);
 }
