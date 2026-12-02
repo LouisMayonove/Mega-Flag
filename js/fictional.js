@@ -13,10 +13,11 @@
  * from the neighbours in exchange for simpler flags.
  * Candidates are the designs below, built from every subset of the fixed sides,
  * from the sides reduced to their main colour, and plain fields; optionally also
- * with a Union Jack canton in one corner. A canton is decoration: its area is not
- * counted as complexity, and it is only allowed where its edges match the
- * neighbours at least as well as the same design without it, and not next to a
- * gap that is still to be filled.
+ * with a Union Jack canton in one corner. A canton is only kept where a neighbour
+ * shows a Union Jack on the side it touches (the sides it touches match almost
+ * exactly and the design matches better than without it), is scored with the
+ * complexity of the design without it, and is never placed next to a gap that is
+ * still to be filled.
  *
  * Each gap has up to four fixed sides: the facing edge of each neighbour
  * (colour runs). Designs are tried in order:
@@ -532,16 +533,23 @@ function MegaFlagFictional(core, PAL) {
         return nx >= 0 && ny >= 0 && nx < cols && ny < rows && pending.has(ny * cols + nx);
       }));
       const cands = candidatesFor(pickReq, opts.tolerance, pick, r, opts.cantons, openSides), scores = scoreDesigns(cands, opts.level, opts.params);
-      const misOf = new Map();
-      cands.forEach((d, i) => { if (!d.canton) misOf.set(JSON.stringify(d), mismatch(scores[i].edges, pickReq, opts.tolerance)); });
+      const plain = new Map();                         // designs without a canton -> {mis, cx}
+      cands.forEach((d, i) => { if (!d.canton) plain.set(JSON.stringify(d), { mis: mismatch(scores[i].edges, pickReq, opts.tolerance), cx: scores[i].cx }); });
       for (let i = 0; i < cands.length; i++) {
-        const d = cands[i], { edges, cx } = scores[i];
-        const mis = d.canton ? mismatch(edges, pickReq, opts.tolerance) : misOf.get(JSON.stringify(d));
+        const d = cands[i];
+        let mis, cx;
         if (d.canton) {
-          // a canton is decoration: keep it only where it costs no accuracy
-          const { canton, ...base } = d, baseMis = misOf.get(JSON.stringify(base));
-          if (baseMis === undefined || mis > baseMis + 1e-9) continue;
-        }
+          // a canton needs a reason: a neighbour shows a Union Jack where the canton touches it.
+          // At least one side it touches has a neighbour, every such side matches almost exactly,
+          // and the whole design matches better than without the canton. It is scored with the
+          // complexity of the design without it, so it can never win by hiding complexity.
+          const { canton, ...base } = d, b = plain.get(JSON.stringify(base));
+          const touched = CORNER[canton].filter(s => pickReq[s]);
+          if (!b || !touched.length || touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) > 0.02)) continue;
+          mis = mismatch(scores[i].edges, pickReq, opts.tolerance);
+          if (mis >= b.mis - 0.02) continue;
+          cx = b.cx;
+        } else ({ mis, cx } = plain.get(JSON.stringify(d)));
         const cost = (1 - a) * mis + a * cx + 1e-4 * cx;
         if (!best || cost < best.cost - 1e-9) best = { d, cost, cx };
       }
