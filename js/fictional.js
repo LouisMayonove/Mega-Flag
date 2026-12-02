@@ -703,8 +703,9 @@ function MegaFlagFictional(core, PAL, hooks) {
   /**
    * grid: rows of codes (null = gap).
    * opts: {level, tolerance, params, simplicity (0..1), cantons (bool), edgesOf(code) -> {side: runs},
-   *        real: {codes, reuse (bool), allowSelf}: real flags to use again first, and as canton bases}.
-   * First wave: real flags used again wherever one matches every placed neighbour exactly.
+   *        real: {codes, reuse (bool), allowSelf, fits(code, side, neighbour) -> bool}: real flags to
+   *        use again first (where `fits` accepts every placed neighbour), and as canton bases}.
+   * First wave: real flags used again wherever one fits every placed neighbour.
    * Second wave: fictional flags.
    * Returns {grid, fakes: [ids], unfilled: [{x, y, reason}]}.
    */
@@ -730,16 +731,17 @@ function MegaFlagFictional(core, PAL, hooks) {
           const nx = x + STEP[s][0], ny = y + STEP[s][1];
           if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
           if (!cur[ny][nx]) { toGaps.push(s); continue; }
-          const e = edgesOf(cur[ny][nx])[OPP[s]];
-          if (e == null) return { n: -1, list: [] };
-          need.push([s, e]); nbs.push(cur[ny][nx]);
+          const e = real.fits ? null : edgesOf(cur[ny][nx])[OPP[s]];
+          if (!real.fits && e == null) return { n: -1, list: [] };
+          need.push([s, e, cur[ny][nx]]); nbs.push(cur[ny][nx]);
         }
         if (!need.length) return { n: 0, list: [] };
         const list = real.codes.filter(c => {
           if (!real.allowSelf && nbs.includes(c)) return false;
           const own = opts.edgesOf(c);
           // a flag that allows nothing on a side would leave the gap there unfillable
-          return need.every(([s, e]) => core.edgesMatch(own[s], e, opts.tolerance)) && toGaps.every(s => own[s] != null);
+          const ok = real.fits ? need.every(([s, , nb]) => real.fits(c, s, nb)) : need.every(([s, e]) => core.edgesMatch(own[s], e, opts.tolerance));
+          return ok && toGaps.every(s => own[s] != null);
         });
         return { n: need.length, list };
       };

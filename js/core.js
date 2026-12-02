@@ -290,24 +290,6 @@ function MegaFlagCore() {
     return true;
   }
 
-  /** edgesOf(code) -> {top, right, bottom, left} runs at the wanted strictness. */
-  function buildAdjacency(codes, edgesOf, tol, allowSelf) {
-    const adj = {};
-    for (const a of codes) {
-      adj[a] = { top: [], right: [], bottom: [], left: [] };
-      const ea = edgesOf(a);
-      for (const side of SIDES) {
-        const mine = ea[side], other = OPPOSITE[side];
-        if (mine == null) continue;
-        for (const b of codes) {
-          if (a === b && !allowSelf) continue;
-          if (edgesMatch(mine, edgesOf(b)[other], tol)) adj[a][side].push(b);
-        }
-      }
-    }
-    return adj;
-  }
-
   /* ---------------------------------------------------------------- */
   /* Bitsets (Uint32Array)                                             */
   /* ---------------------------------------------------------------- */
@@ -452,16 +434,29 @@ function MegaFlagCore() {
       this.seqBest = 0;
       this.externalBest = 0;     // best found by other workers (bnb pruning)
       this.onBest = null;
-      // rough matches ("a side b"): the search tries exact ones first and keeps, among mega flags
-      // with as many flags, the one with the fewest rough joins
-      this.rough = new Set(cfg.rough || []);
+      // match scores ("a right b" / "a bottom b" -> score): the search tries the best-scoring
+      // flags first and keeps, among mega flags with as many flags, the one whose joins score
+      // best (the smallest sum of 1 - score)
       // interchangeable flags (bnb): identical neighbour lists on every side
       if (cfg.search === "bnb" && cfg.group_flags) {
-        this.types = flagGroups(adj, this.codes, this.rough);
+        this.types = flagGroups(adj, this.codes);
       } else {
         this.types = this.codes.map(c => [c]);
       }
       this.adj = adj;
+      this.penalty = null;
+      if (cfg.scores) {
+        // per flag (index in codes) and side, 1 - score for each flag (index) it may touch there
+        const n = this.codes.length, idx = new Map(this.codes.map((c, i) => [c, i]));
+        const sc = cfg.scores, scoreOf = (a, side, b) => side === "right" || side === "bottom" ? sc[`${a} ${side} ${b}`]
+          : sc[`${b} ${side === "left" ? "right" : "bottom"} ${a}`];
+        this.penalty = this.codes.map(a => SIDES.map(side => {
+          const row = new Float32Array(n).fill(1);
+          for (const b of adj[a][side]) { const v = scoreOf(a, side, b); if (v != null && idx.has(b)) row[idx.get(b)] = 1 - v; }
+          return row;
+        }));
+        this.codeIndex = idx;
+      }
       this.baseTypes = this.types;
       this._setTypes(this.types);
       // live view: {interval (ms between snapshots), delay (ms per step, slow motion),
@@ -486,15 +481,8 @@ function MegaFlagCore() {
         return m;
       }));
       this.tcap = types.map(g => g.length);
-      // per type and side, the neighbour types it only roughly matches
-      this.rmask = this.rough.size ? types.map(g => SIDES.map(s => {
-        const m = new Uint32Array(this.TW);
-        for (const o of this.adj[g[0]][s]) {
-          const t = this.typeOf.get(o);
-          if (t !== undefined && this.rough.has(`${g[0]} ${s} ${o}`)) m[t >> 5] |= 1 << (t & 31);
-        }
-        return m;
-      })) : null;
+      // each type's first flag (index in codes), to look its scores up
+      this.rep = this.penalty ? Int32Array.from(types, g => this.codeIndex.get(g[0])) : null;
     }
 
     /** Called at every search step when the live view is on: sends a snapshot
@@ -573,7 +561,7 @@ function MegaFlagCore() {
         add(pl, better) {
           if (list.length >= ALT_CAP) {
             if (!better) return;
-            list.pop(); cells.pop();       // make room for a layout with fewer rough joins
+            list.pop(); cells.pop();       // make room for a layout with better joins
           }
           const m = layoutCells(pl);
           if (cells.some(o => nearSame(o, m))) return;
@@ -768,7 +756,7 @@ function MegaFlagCore() {
       const rows = cfg.max_rows, cols = cfg.max_cols;
       const boxCols = rect && !this.freeRect ? null : cfg.max_cols, boxRows = rect && !this.freeRect ? null : cfg.max_rows;
       const reuse = cfg.reuse_flags, prune = cfg.prune;
-      const tmask = this.tmask, tcap = this.tcap, TW = this.TW, rmask = this.rmask;
+      const tmask = this.tmask, tcap = this.tcap, TW = this.TW, penalty = this.penalty, rep = this.rep;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
       const maxStates = cfg.max_states;
       const live = !!this.live;
@@ -797,13 +785,14 @@ function MegaFlagCore() {
         }
         return undo;
       }
-      /** rough joins a flag of type t would make at cell with the flags already placed */
-      function roughAt(cell, t) {
-        const y = cellY(cell), x = cellX(cell), m = rmask[t];
+      /** how far from perfect the joins of a flag of type t at cell with the flags already
+       *  placed would be: the sum of 1 - score */
+      function penaltyAt(cell, t) {
+        const y = cellY(cell), x = cellX(cell), P = penalty[rep[t]];
         let n = 0;
         for (let d = 0; d < 4; d++) {
           const nt = placed.get(cellKey(y + OFFSETS[d][0], x + OFFSETS[d][1]));
-          if (nt !== undefined && (m[d][nt >> 5] >>> (nt & 31)) & 1) n++;
+          if (nt !== undefined) n += P[d][rep[nt]];
         }
         return n;
       }
@@ -844,7 +833,7 @@ function MegaFlagCore() {
         else { bbox[0] = Math.min(bbox[0], y); bbox[1] = Math.max(bbox[1], y); bbox[2] = Math.min(bbox[2], x); bbox[3] = Math.max(bbox[3], x); }
       });
       const size0 = seeds.length;
-      let bestScore = size0, bestPlaced = new Map(placed), roughNow = 0, bestRough = 0;
+      let bestScore = size0, bestPlaced = new Map(placed), penNow = 0, bestPen = 0;
       const alts = this._alts();
       alts.add(this._assign(placed, start));
       this._publishBest(size0);
@@ -883,9 +872,9 @@ function MegaFlagCore() {
           open.delete(pick);
           const cands = bsBits(mask, blocked);
           let cr = null;
-          if (rmask) {
-            // exact matches first
-            cr = new Map(cands.map(t => [t, roughAt(pick, t)]));
+          if (penalty) {
+            // the best-scoring flags first
+            cr = new Map(cands.map(t => [t, penaltyAt(pick, t)]));
             cands.sort((a, b) => cr.get(a) - cr.get(b));
           }
           const y = cellY(pick), x = cellX(pick);
@@ -896,20 +885,20 @@ function MegaFlagCore() {
             if (stopped) break;
             const r = cr ? cr.get(t) : 0;
             const undo = place(pick, t);
-            roughNow += r;
+            penNow += r;
             counts[t] += 1;
             const wasFull = (full[t >> 5] >>> (t & 31)) & 1;
             if (counts[t] === tcap[t]) full[t >> 5] |= 1 << (t & 31);
             nodes += 1;
             if (size + 1 > bestScore) {
-              bestScore = size + 1; bestPlaced = new Map(placed); bestRough = roughNow;
+              bestScore = size + 1; bestPlaced = new Map(placed); bestPen = penNow;
               alts.reset(); alts.add(self._assign(placed, start));
               if (live) self._improved(size + 1, () => self._assign(placed, start));
               self._publishBest(size + 1);
             } else if (size + 1 === bestScore) {
-              if (roughNow < bestRough) {
-                // as many flags with fewer rough joins: the new best of this start
-                bestPlaced = new Map(placed); bestRough = roughNow;
+              if (penNow < bestPen - 1e-9) {
+                // as many flags with better joins: the new best of this start
+                bestPlaced = new Map(placed); bestPen = penNow;
                 alts.add(self._assign(placed, start), true);
               } else if (!alts.full()) alts.add(self._assign(placed, start));
             }
@@ -922,7 +911,7 @@ function MegaFlagCore() {
             }
             if (!wasFull) full[t >> 5] &= ~(1 << (t & 31));
             counts[t] -= 1;
-            roughNow -= r;
+            penNow -= r;
             unplace(pick, undo);
           }
           bbox.splice(0, 4, ...savedBbox);
@@ -959,141 +948,10 @@ function MegaFlagCore() {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Rough matches, so that every flag has neighbours                  */
+  /* Matching by score, from the real colours along the sides          */
   /* ---------------------------------------------------------------- */
-  /** Share of the common length where two edges have the same colour. */
-  function edgeAgreement(a, b) {
-    if (!a || !b) return 0;
-    const end = Math.min(a[a.length - 1][2], b[b.length - 1][2]);
-    let same = 0;
-    for (const [ca, a0, a1] of a) for (const [cb, b0, b1] of b)
-      if (ca === cb) same += Math.max(0, Math.min(a1, b1, end) - Math.max(a0, b0));
-    return same / end;
-  }
-  /** An edge without its short end runs (thin colours in the corners, like South Africa's green). */
-  function trimCorners(runs, max) {
-    if (!runs || runs.length < 3) return runs;
-    let i = 0, j = runs.length;
-    if (runs[0][2] - runs[0][1] <= max) i++;
-    if (runs[j - 1][2] - runs[j - 1][1] <= max) j--;
-    if (j - i < 1 || (i === 0 && j === runs.length)) return runs;
-    const out = runs.slice(i, j).map(r => r.slice());
-    out[0][1] = 0;
-    out[out.length - 1][2] = runs[runs.length - 1][2];
-    return out;
-  }
-  /** The two colours of a side that alternates between them (4 runs or more: the chequered
-   *  flag, Belarus' ornament, stripes ending on the side), or null. */
-  function mixedColours(runs) {
-    if (!runs || runs.length < 4) return null;
-    const cols = new Set(runs.map(r => r[0]));
-    return cols.size === 2 ? cols : null;
-  }
-  const ROUGH = { corner: 0.17, tol: 0.12, from: 0.9, to: 0.5, step: 0.05 };
-  /**
-   * Add rough matches to adj (already restricted to `codes`), in both directions, so that every
-   * side of every flag has a neighbour where possible. Returns the rough pairs as a Set of
-   * "a side b" and, per flag, the reason for each side that needed them: {code: {side: reason}}.
-   *  - A side mixing two colours goes with a plain side of either of them: it reads as a
-   *    gradient from the plain colour into the mix (the chequered flag next to plain black or
-   *    white, Belarus' ornament next to plain white or red).
-   *  - A side with no exact neighbour gets the sides that match once the short runs in the
-   *    corners of either side are ignored and colour changes may be further apart ("corners");
-   *    if there are none, the sides that have the same colour on the largest share of their
-   *    length (90, then 85, ... down to 50: the reason is that number).
-   * Which sides need rough matches is decided on the exact matches alone, so the result does
-   * not depend on the order of the flags.
-   */
-  function addRoughMatches(adj, codes, edgesOf, minAgree = ROUGH.to) {
-    const rough = new Set(), why = {};
-    // the loosest match accepted and the closest one refused at this threshold, as
-    // {a, side, b, agree}: to see what moving the threshold would change
-    let accepted = null, refused = null;
-    const note = (a, s, r) => { (why[a] = why[a] || {})[s] = r; };
-    const empty = [];
-    for (const a of codes) for (const s of SIDES) if (adj[a][s].every(o => o === a)) empty.push([a, s]);
-    const found = [];
-    for (const a of codes) {
-      const ea = edgesOf(a);
-      for (const s of SIDES) {
-        const cols = mixedColours(ea[s]);
-        if (!cols) continue;
-        let any = false;
-        for (const b of codes) {
-          const eb = edgesOf(b)[OPPOSITE[s]];
-          if (b !== a && eb && eb.length === 1 && cols.has(eb[0][0])) { found.push([a, s, b]); any = true; }
-        }
-        if (any) note(a, s, "mixed");
-      }
-    }
-    for (const [a, s] of empty) {
-      const ea = edgesOf(a)[s];
-      if (!ea || (why[a] && why[a][s])) continue;
-      const ta = trimCorners(ea, ROUGH.corner);
-      const here = [];
-      for (const b of codes) {
-        const eb = edgesOf(b)[OPPOSITE[s]];
-        if (b === a || !eb) continue;
-        const tb = trimCorners(eb, ROUGH.corner);
-        if ([[ea, eb], [ta, eb], [ea, tb], [ta, tb]].some(([x, y]) => edgesMatch(x, y, ROUGH.tol))) here.push(b);
-      }
-      if (here.length) note(a, s, "corners");
-      else {
-        // the closest sides: the best agreement, rounded down to a step (at most `from`)
-        const agree = codes.map(b => [b, b === a ? 0 : edgeAgreement(ea, edgesOf(b)[OPPOSITE[s]])]);
-        const top = Math.max(0, ...agree.map(([, v]) => v));
-        const level = Math.min(ROUGH.from, Math.floor((top + 1e-9) / ROUGH.step) * ROUGH.step);
-        if (top > 0 && level >= minAgree - 1e-9) {
-          for (const [b, v] of agree) if (v >= level - 1e-9) {
-            here.push(b);
-            if (!accepted || v < accepted.agree) accepted = { a, side: s, b, agree: v };
-          }
-          note(a, s, Math.round(level * 100));
-        } else if (top > 0) {
-          const [b] = agree.find(([, v]) => v === top);
-          if (!refused || top > refused.agree) refused = { a, side: s, b, agree: top };
-        }
-      }
-      for (const b of here) found.push([a, s, b]);
-    }
-    for (const [a, s, b] of found) {
-      if (adj[a][s].includes(b)) continue;
-      adj[a][s].push(b); adj[b][OPPOSITE[s]].push(a);
-      rough.add(`${a} ${s} ${b}`); rough.add(`${b} ${OPPOSITE[s]} ${a}`);
-    }
-    return { rough, why, accepted, refused };
-  }
-  /** Interchangeable flags: groups of flags with the same neighbours on every side (and the
-   *  same rough ones), sorted. Swapping two flags of a group never changes whether a mega flag
-   *  fits. */
-  function flagGroups(adj, codes, rough) {
-    const groups = new Map();
-    for (const c of codes) {
-      const sig = SIDES.map(s => [...new Set(adj[c][s])].map(o => rough && rough.has(`${c} ${s} ${o}`) ? "~" + o : o).sort().join(",")).join("|");
-      if (!groups.has(sig)) groups.set(sig, []);
-      groups.get(sig).push(c);
-    }
-    return [...groups.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  }
-  /** Number of touching pairs in a layout ([[x, y, code], ...]) that only roughly match. */
-  function roughJoins(placements, rough) {
-    if (!rough || !rough.size) return 0;
-    const at = new Map(placements.map(([x, y, c]) => [x + "," + y, c]));
-    let n = 0;
-    for (const [x, y, c] of placements) {
-      const r = at.get(x + 1 + "," + y), b = at.get(x + "," + (y + 1));
-      if (r && rough.has(`${c} right ${r}`)) n++;
-      if (b && rough.has(`${c} bottom ${b}`)) n++;
-    }
-    return n;
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Match scores from the real colours along the sides (experimental) */
-  /* ---------------------------------------------------------------- */
-  // data/profiles.js: per flag and side, PROFILE_SAMPLES colours read at two depths. A score
-  // from 0 to 1 says how well two touching sides match; it is shown in Explore, next to the
-  // matching by colour runs, to tune it before it is used by the search.
+  // data/profiles.js: per flag and side, `samples` colours read at two depths. A score from 0 to
+  // 1 says how well two touching sides match; flags can touch where it reaches the threshold.
   const SCORE = {
     near: 12,       // colour distance (OKLab x 100) at which a sample counts half
     window: 2,      // a sample may be compared with samples this many places away (2 of 40: 5%)
@@ -1102,8 +960,8 @@ function MegaFlagCore() {
     plain: 8,       // a side is plain when its samples are this close to their mean colour
     change: 15,     // a colour change between two samples, for the gradient
     gradient: 0.8,  // score of a plain side next to a side mixing its colour with one other
-    // weight of lightness in the colour distance, per strictness: relaxed matching puts light
-    // blue with blue and maroon with red, colours that differ mostly in lightness
+    // weight of lightness in the colour distance, per colour matching: relaxed puts light blue
+    // with blue and maroon with red, colours that differ mostly in lightness
     lightness: { loose: 0.35, medium: 0.6, strict: 1 },
   };
   function srgbToOklab(r, g, b) {
@@ -1118,7 +976,8 @@ function MegaFlagCore() {
       100 * (0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s),
     ];
   }
-  /** One stored side reading (base64 RGB, or [base64, alpha mask]) -> {rgb, lab, alpha, n}. */
+  /** One stored side reading (base64 RGB, or [base64, alpha mask]) -> {rgb, lab, alpha, n, ...}:
+   *  lab in OKLab x 100, plus what the gradient needs (its plain colour, its colour changes). */
   function decodeProfile(entry) {
     const [b64, mask] = Array.isArray(entry) ? entry : [entry, null];
     const bin = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("binary");
@@ -1126,89 +985,211 @@ function MegaFlagCore() {
     for (let i = 0; i < bin.length; i++) rgb[i] = bin.charCodeAt(i);
     for (let i = 0; i < n; i++) lab.set(srgbToOklab(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]), 3 * i);
     const alpha = mask ? Uint8Array.from(mask, ch => ch === "1" ? 1 : 0) : null;
-    return { rgb, lab, alpha, n };
+    const p = { rgb, lab, alpha, n, weighted: new Map() };
+    p.plain = plainColour(p);
+    let changes = 0;
+    for (let i = 1; i < n; i++) if (dist2(lab, i, lab, i - 1, 1) > SCORE.change * SCORE.change) changes++;
+    p.changes = changes;
+    return p;
   }
-  let kL = 1;   // lightness weight of the score being computed (see sideScore)
-  function labDist(A, i, B, j) {
+  function dist2(A, i, B, j, kL) {
     const dl = kL * (A[3 * i] - B[3 * j]), da = A[3 * i + 1] - B[3 * j + 1], db = A[3 * i + 2] - B[3 * j + 2];
-    return Math.sqrt(dl * dl + da * da + db * db);
+    return dl * dl + da * da + db * db;
   }
-  const opaqueAt = (p, i) => !p.alpha || p.alpha[i] === 1;
+  /** lab with lightness weighted kL (cached on the profile) */
+  function weightedLab(p, kL) {
+    let w = p.weighted.get(kL);
+    if (!w) {
+      w = Float32Array.from(p.lab);
+      for (let i = 0; i < p.n; i++) w[3 * i] *= kL;
+      p.weighted.set(kL, w);
+    }
+    return w;
+  }
+  const weightsCache = new Map();
+  function sampleWeights(n) {
+    if (!weightsCache.has(n)) {
+      const w = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const pos = Math.min(i + 0.5, n - i - 0.5) / n;
+        w[i] = pos >= SCORE.corner ? 1 : SCORE.cornerWeight + (1 - SCORE.cornerWeight) * pos / SCORE.corner;
+      }
+      weightsCache.set(n, w);
+    }
+    return weightsCache.get(n);
+  }
   /** Colour agreement of two readings: per sample, the closest colour on the other side within
    *  SCORE.window places, as a similarity, weighted less near the corners; both ways. */
-  function agreement(a, b) {
-    const n = Math.min(a.n, b.n), w = SCORE.window, near2 = SCORE.near * SCORE.near;
-    let sum = 0, wsum = 0, overlap = 0;
-    for (const [P, Q] of [[a, b], [b, a]]) {
+  function agreement(a, b, kL) {
+    const n = Math.min(a.n, b.n), w = SCORE.window, inv = 1 / (SCORE.near * SCORE.near), W = sampleWeights(n);
+    const A = weightedLab(a, kL), B = weightedLab(b, kL);
+    let sum = 0, wsum = 0;
+    if (!a.alpha && !b.alpha) {
+      for (let dir = 0; dir < 2; dir++) {
+        const P = dir ? B : A, Q = dir ? A : B;
+        for (let i = 0; i < n; i++) {
+          const pl = P[3 * i], pa = P[3 * i + 1], pb = P[3 * i + 2];
+          let best = Infinity;
+          const j1 = Math.min(n - 1, i + w);
+          for (let j = Math.max(0, i - w); j <= j1; j++) {
+            const dl = pl - Q[3 * j], da = pa - Q[3 * j + 1], db = pb - Q[3 * j + 2];
+            const d = dl * dl + da * da + db * db;
+            if (d < best) best = d;
+          }
+          sum += W[i] / (1 + best * inv);
+          wsum += W[i];
+        }
+      }
+      return sum / wsum;
+    }
+    // shaped flags (Nepal): only where both sides are opaque, and on a third of the side at least
+    const op = (p, i) => !p.alpha || p.alpha[i] === 1;
+    let overlap = 0;
+    for (let i = 0; i < n; i++) if (op(a, i) && op(b, i)) overlap++;
+    if (overlap < n / 3) return 0;
+    for (const [p, q, P, Q] of [[a, b, A, B], [b, a, B, A]]) {
       for (let i = 0; i < n; i++) {
-        if (!opaqueAt(P, i) || !opaqueAt(Q, i)) continue;
-        if (P === a) overlap++;
-        let d = Infinity;
-        for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++)
-          if (opaqueAt(Q, j)) d = Math.min(d, labDist(P.lab, i, Q.lab, j));
-        const pos = Math.min(i + 0.5, n - i - 0.5) / n;
-        const weight = pos >= SCORE.corner ? 1 : SCORE.cornerWeight + (1 - SCORE.cornerWeight) * pos / SCORE.corner;
-        sum += weight / (1 + d * d / near2);
-        wsum += weight;
+        if (!op(p, i) || !op(q, i)) continue;
+        let best = Infinity;
+        for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++) if (op(q, j)) best = Math.min(best, dist2(P, i, Q, j, 1));
+        sum += W[i] / (1 + best * inv);
+        wsum += W[i];
       }
     }
-    if (overlap < n / 3) return 0;
     return wsum ? sum / wsum : 0;
   }
-  /** A plain reading: its mean colour, or null. */
+  /** A plain reading: its mean colour (full lightness), or null. */
   function plainColour(p) {
-    const mean = [0, 0, 0];
+    const m = new Float32Array(3);
     let k = 0;
-    for (let i = 0; i < p.n; i++) if (opaqueAt(p, i)) { for (let c = 0; c < 3; c++) mean[c] += p.lab[3 * i + c]; k++; }
+    for (let i = 0; i < p.n; i++) if (!p.alpha || p.alpha[i]) { for (let c = 0; c < 3; c++) m[c] += p.lab[3 * i + c]; k++; }
     if (k < p.n * 0.9) return null;
-    const m = Float32Array.from(mean, v => v / k);
-    for (let i = 0; i < p.n; i++) if (opaqueAt(p, i) && labDist(p.lab, i, m, 0) > SCORE.plain) return null;
+    for (let c = 0; c < 3; c++) m[c] /= k;
+    for (let i = 0; i < p.n; i++) if ((!p.alpha || p.alpha[i]) && dist2(p.lab, i, m, 0, 1) > SCORE.plain * SCORE.plain) return null;
     return m;
   }
   /** Gradient: a plain side next to a side that alternates between that colour and one other
-   *  (3 colour changes or more): SCORE.gradient, else 0. */
+   *  (3 colour changes or more): SCORE.gradient, else 0. Lightness at full weight: black is not
+   *  dark green, even when relaxed matching puts maroon with red. */
   function gradientScore(plain, mixed) {
-    // telling the two colours of the mix apart needs lightness at full weight (black is not
-    // dark green, even when relaxed matching puts maroon with red)
-    const k = kL;
-    kL = 1;
-    try { return gradientInner(plain, mixed); } finally { kL = k; }
-  }
-  function gradientInner(plain, mixed) {
-    const c = plainColour(plain);
-    if (!c || plainColour(mixed)) return 0;
-    let changes = 0;
-    for (let i = 1; i < mixed.n; i++) if (labDist(mixed.lab, i, mixed.lab, i - 1) > SCORE.change) changes++;
-    if (changes < 3) return 0;
-    const far = [];
+    const c = plain.plain;
+    if (!c || mixed.plain || mixed.changes < 3) return 0;
+    const near2 = SCORE.near * SCORE.near, far = [];
     let same = 0;
     for (let i = 0; i < mixed.n; i++) {
-      if (labDist(mixed.lab, i, c, 0) <= SCORE.near) same++;
+      if (dist2(mixed.lab, i, c, 0, 1) <= near2) same++;
       else far.push(i);
     }
     if (same < mixed.n * 0.1 || !far.length) return 0;
-    // the other samples: one other colour (most of them close to their mean)
-    const m = [0, 0, 0];
+    const m = new Float32Array(3);
     for (const i of far) for (let k = 0; k < 3; k++) m[k] += mixed.lab[3 * i + k] / far.length;
-    const other = Float32Array.from(m);
-    const close = far.filter(i => labDist(mixed.lab, i, other, 0) <= SCORE.change).length;
+    const close = far.filter(i => dist2(mixed.lab, i, m, 0, 1) <= SCORE.change * SCORE.change).length;
     return close >= far.length * 0.8 ? SCORE.gradient : 0;
   }
   /**
-   * How well side A (readings at both depths) matches side B, the side of the other flag that
-   * touches it: { score, agree, gradient, depths: [ia, ib] }. Every pair of depths is tried and
-   * the best kept, so an ornament just inside the border (Kazakhstan) does not count.
+   * How well side A (its readings at both depths) matches side B, the side of the other flag
+   * that touches it: { score, agree, gradient, depths: [ia, ib] }. Every pair of depths is tried
+   * and the best kept, so an ornament just inside the border (Kazakhstan) does not count.
    */
   function sideScore(A, B, strictness = "loose") {
-    kL = SCORE.lightness[strictness] != null ? SCORE.lightness[strictness] : 1;
+    const kL = SCORE.lightness[strictness] != null ? SCORE.lightness[strictness] : 1;
     let best = { score: 0, agree: 0, gradient: 0, depths: [0, 0] };
     for (let ia = 0; ia < A.length; ia++) for (let ib = 0; ib < B.length; ib++) {
-      const agree = agreement(A[ia], B[ib]);
+      const agree = agreement(A[ia], B[ib], kL);
       const gradient = Math.max(gradientScore(A[ia], B[ib]), gradientScore(B[ib], A[ia]));
       const score = Math.max(agree, gradient);
       if (score > best.score) best = { score, agree, gradient, depths: [ia, ib] };
     }
     return best;
+  }
+  /**
+   * Every score between the flags `codes`, from `profileOf(code, side)` (decoded readings):
+   * { codes, index: Map(code -> i), right: Float32Array n*n (right side of i against left side
+   * of j at i*n+j), bottom: likewise (bottom of i against top of j) }.
+   */
+  function scoreTable(codes, profileOf, strictness = "loose") {
+    const n = codes.length, right = new Float32Array(n * n), bottom = new Float32Array(n * n);
+    const P = codes.map(c => ({ right: profileOf(c, "right"), left: profileOf(c, "left"), bottom: profileOf(c, "bottom"), top: profileOf(c, "top") }));
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      right[i * n + j] = P[i].right && P[j].left ? sideScore(P[i].right, P[j].left, strictness).score : 0;
+      bottom[i * n + j] = P[i].bottom && P[j].top ? sideScore(P[i].bottom, P[j].top, strictness).score : 0;
+    }
+    return { codes, index: new Map(codes.map((c, i) => [c, i])), right, bottom };
+  }
+  /** A scoreTable stored as bytes (score x 255), base64: {codes, right, bottom} -> scoreTable. */
+  function unpackScoreTable(packed) {
+    const unpack = b64 => {
+      const bin = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("binary");
+      const out = new Float32Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i) / 255;
+      return out;
+    };
+    return { codes: packed.codes, index: new Map(packed.codes.map((c, i) => [c, i])), right: unpack(packed.right), bottom: unpack(packed.bottom) };
+  }
+  /** Score of side `side` of a against b (b on that side of a), from a scoreTable. */
+  function pairScore(T, a, side, b) {
+    const i = T.index.get(a), j = T.index.get(b), n = T.codes.length;
+    if (i === undefined || j === undefined) return 0;
+    if (side === "right") return T.right[i * n + j];
+    if (side === "left") return T.right[j * n + i];
+    if (side === "bottom") return T.bottom[i * n + j];
+    return T.bottom[j * n + i];
+  }
+  /**
+   * Neighbour lists from a scoreTable, for the flags `members`: b goes on side s of a when their
+   * score reaches `threshold`. A side with nothing that reaches it takes its best-scoring flags
+   * (within 0.01 of the best), so that every side has a neighbour: these are listed in `weak`
+   * ("a side b", both ways). Returns { adj, weak }.
+   */
+  function scoreAdjacency(T, members, threshold) {
+    const codes = T.codes.filter(c => members.has(c));
+    const adj = {}, weak = new Set();
+    for (const a of codes) adj[a] = { top: [], right: [], bottom: [], left: [] };
+    for (const a of codes) for (const b of codes) {
+      if (pairScore(T, a, "right", b) >= threshold) { adj[a].right.push(b); adj[b].left.push(a); }
+      if (pairScore(T, a, "bottom", b) >= threshold) { adj[a].bottom.push(b); adj[b].top.push(a); }
+    }
+    const add = [];
+    for (const a of codes) for (const s of SIDES) {
+      if (adj[a][s].some(o => o !== a)) continue;
+      let best = 0;
+      for (const b of codes) if (b !== a) best = Math.max(best, pairScore(T, a, s, b));
+      if (best <= 0) continue;
+      for (const b of codes) if (b !== a && pairScore(T, a, s, b) >= best - 0.01) add.push([a, s, b]);
+    }
+    for (const [a, s, b] of add) {
+      if (adj[a][s].includes(b)) continue;
+      adj[a][s].push(b); adj[b][OPPOSITE[s]].push(a);
+      weak.add(`${a} ${s} ${b}`); weak.add(`${b} ${OPPOSITE[s]} ${a}`);
+    }
+    return { adj, weak };
+  }
+  /** Scores of the touching pairs in a layout ([[x, y, code], ...]): [[x, y, side, score]] for
+   *  each flag and its right and bottom neighbours. */
+  function joinScores(placements, scoreOf) {
+    const at = new Map(placements.map(([x, y, c]) => [x + "," + y, c]));
+    const out = [];
+    for (const [x, y, c] of placements) {
+      const r = at.get(x + 1 + "," + y), b = at.get(x + "," + (y + 1));
+      if (r) out.push([x, y, "right", scoreOf(c, "right", r)]);
+      if (b) out.push([x, y, "bottom", scoreOf(c, "bottom", b)]);
+    }
+    return out;
+  }
+  /** How far a layout is from perfect: the sum of (1 - score) over its joins. */
+  function layoutPenalty(placements, scoreOf) {
+    return joinScores(placements, scoreOf).reduce((t, j) => t + 1 - j[3], 0);
+  }
+  /** Interchangeable flags: groups of flags with the same neighbours on every side, sorted.
+   *  Swapping two flags of a group never changes whether a mega flag fits. */
+  function flagGroups(adj, codes) {
+    const groups = new Map();
+    for (const c of codes) {
+      const sig = SIDES.map(s => [...new Set(adj[c][s])].sort().join(",")).join("|");
+      if (!groups.has(sig)) groups.set(sig, []);
+      groups.get(sig).push(c);
+    }
+    return [...groups.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   }
 
   function restrict(adj, members) {
@@ -1231,7 +1212,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, sideScore, addRoughMatches, roughJoins, flagGroups, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, crop, edgesMatch, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

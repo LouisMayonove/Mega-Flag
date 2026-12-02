@@ -60,7 +60,7 @@ function hideTip() { tip.classList.remove("show"); }
 /* ------------------------------------------------------------------ settings */
 const opt = {
   set: "iso", strictness: "loose", rows: 6, cols: 8, time: 15, nolimit: false, start: "",
-  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0, roughMin: 50,
+  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 80,
 };
 
 /* ------------------------------------------------------------------ flag data */
@@ -87,29 +87,31 @@ const Fictional = MegaFlagFictional(core, PAL, {
 });
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 
-const adjCache = new Map(), roughCache = new Map();
-const NO_ROUGH = { rough: new Set(), why: {}, accepted: null, refused: null };
-// rmin: the share (in %) of a side that must have the same colour for a rough match, or null: no
-// rough matches
-function adjacency(level = opt.strictness, set = opt.set, rmin = opt.roughMin) {
-  const key = level + "|" + set + "|" + (rmin == null ? "exact" : rmin);
+const adjCache = new Map(), weakCache = new Map(), tableCache = new Map();
+/** the match score of every pair of sides at a colour matching (data/scores.js) */
+function scoreTableOf(level) {
+  if (!tableCache.has(level)) tableCache.set(level, core.unpackScoreTable({ codes: window.MEGAFLAG_SCORES.codes, ...window.MEGAFLAG_SCORES.levels[level] }));
+  return tableCache.get(level);
+}
+/** score of side `side` of a against b (b beyond that side) */
+const scoreOf = (a, side, b, level = opt.strictness) => core.pairScore(scoreTableOf(level), a, side, b);
+// Flags may touch where their sides score `threshold` (%) or more; a side with nothing that
+// reaches it takes its best-scoring flags ("weak" matches), so that every side has a neighbour.
+function adjacency(level = opt.strictness, set = opt.set, threshold = opt.threshold) {
+  const key = level + "|" + set + "|" + threshold;
   if (!adjCache.has(key)) {
-    const fullKey = level;
-    if (!adjCache.has(fullKey)) adjCache.set(fullKey, core.buildAdjacency(ALL_CODES, c => edgesOf(c, level), TOLERANCE, true));
-    const adj = core.restrict(adjCache.get(fullKey), new Set(DB.sets[set]));
-    // sides that match nothing get rough matches, so that every flag can be used on every side
-    roughCache.set(key, rmin == null ? NO_ROUGH : core.addRoughMatches(adj, Object.keys(adj), c => edgesOf(c, level), rmin / 100));
-    adjCache.set(key, adj);
+    const { adj, weak } = core.scoreAdjacency(scoreTableOf(level), new Set(DB.sets[set]), threshold / 100);
+    adjCache.set(key, adj); weakCache.set(key, weak);
   }
   return adjCache.get(key);
 }
-/** rough matches: { rough: Set("a side b"), why: {code: {side: reason}} } */
-function roughMatches(level = opt.strictness, set = opt.set, rmin = opt.roughMin) {
-  adjacency(level, set, rmin);
-  return roughCache.get(level + "|" + set + "|" + (rmin == null ? "exact" : rmin));
+/** the weak matches ("a side b") of these settings */
+function weakMatches(level = opt.strictness, set = opt.set, threshold = opt.threshold) {
+  adjacency(level, set, threshold);
+  return weakCache.get(level + "|" + set + "|" + threshold);
 }
-/** the rough matches the current run was made with */
-const runRough = () => run ? roughMatches(run.cfg.strictness, run.cfg.flag_set, run.cfg.rough_min).rough : NO_ROUGH.rough;
+/** scores as the current run sees them */
+const runScoreOf = (a, side, b) => scoreOf(a, side, b, run.cfg.strictness);
 
 /* ------------------------------------------------------------------ images */
 const imgPromises = new Map(), imgReady = new Map();
@@ -309,8 +311,15 @@ function searchConfig() {
     max_states: null, max_flags: null, reuse_flags: false, prune: true, group_flags: true,
     find_ties: true, random_order: true, seed: Math.floor(Math.random() * 2 ** 31),
     strictness: opt.strictness, flag_set: opt.set,
-    rough_min: opt.roughMin, rough: opt.roughMin == null ? null : [...roughMatches().rough],
+    threshold: opt.threshold,
   };
+  // the scores of the pairs that may touch, for the search to prefer the best ones
+  const adj = adjacency(cfg.strictness, cfg.flag_set, cfg.threshold), scores = {};
+  for (const a of Object.keys(adj)) {
+    for (const b of adj[a].right) scores[`${a} right ${b}`] = scoreOf(a, "right", b, cfg.strictness);
+    for (const b of adj[a].bottom) scores[`${a} bottom ${b}`] = scoreOf(a, "bottom", b, cfg.strictness);
+  }
+  cfg.scores = scores;
   return cfg;
 }
 function setStatus(html) { $("#status").innerHTML = html; }
@@ -322,9 +331,9 @@ async function make(timeOverride, fixed) {
     // continue from a grid edited by hand: keep its flags where they are, with the flag set and
     // colour matching they were placed with
     Object.assign(cfg, { mode: "rect", max_rows: show.base.length, max_cols: show.base[0].length, fixed,
-                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set, rough: run.cfg.rough, rough_min: run.cfg.rough_min });
+                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set, threshold: run.cfg.threshold, scores: run.cfg.scores });
   } else show.hand = new Set();
-  const adj = adjacency(cfg.strictness, cfg.flag_set, cfg.rough_min);
+  const adj = adjacency(cfg.strictness, cfg.flag_set, cfg.threshold);
   const probe = new core.MegaFlagSearch(cfg, adj);
   const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
   const watching = opt.watch;
@@ -374,12 +383,10 @@ function finishRun(me, ok) {
   if (!done.length && !me.best) { setStatus("Stopped before anything was found."); return; }
   const bestScore = Math.max(me.best ? me.best.score : 0, ...done.map(r => r.score));
   // every distinct mega flag with the best score, from all start flags. Flags that could swap
-  // places do not make another layout: each flag is compared by its exact neighbours on the
-  // sides where it touches another flag (a side on the edge or next to a gap does not count;
-  // rough matches do not count either), so two flags with the same neighbours on those sides
-  // are the same there.
-  const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, me.cfg.rough_min).rough;
-  const exact = adjacency(me.cfg.strictness, me.cfg.flag_set, false);
+  // places do not make another layout: each flag is compared by its neighbours on the sides
+  // where it touches another flag (a side on the edge or next to a gap does not count), so two
+  // flags with the same neighbours on those sides are the same there.
+  const exact = adjacency(me.cfg.strictness, me.cfg.flag_set, me.cfg.threshold);
   const sideSig = new Map();
   const sigOf = (c, s) => {
     const k = c + " " + s;
@@ -405,9 +412,9 @@ function finishRun(me, ok) {
     }
   }
   if (!me.ties.length && me.best) me.ties.push(me.best.placements);
-  // the layouts with the fewest rough joins first
-  const rj = new Map(me.ties.map(pl => [pl, core.roughJoins(pl, rough)]));
-  me.ties.sort((a, b) => rj.get(a) - rj.get(b));
+  // the layouts whose joins score best first
+  const pen = new Map(me.ties.map(pl => [pl, core.layoutPenalty(pl, runScoreOf)]));
+  me.ties.sort((a, b) => pen.get(a) - pen.get(b));
   me.score = bestScore;
   me.complete = ok && done.length === me.starts.length && done.every(r => r.complete);
   me.stopped = !ok && !me.timedOut;          // the Stop button, not the time running out
@@ -446,14 +453,16 @@ function describe() {
   }
   const full = me.score === rows * cols;
   const time = me.budget >= 60 ? `${me.budget / 60} minute${me.budget > 60 ? "s" : ""}` : `${me.budget} seconds`;
-  const nRough = core.roughJoins(me.ties[me.tie], runRough());
+  const joins = core.joinScores(me.ties[me.tie], runScoreOf).map(j => j[3]);
+  const nRough = joins.filter(v => v < me.cfg.threshold / 100).length;
   let text = `<b>${me.score} flags</b>, ${rows} × ${cols}${me.fixed ? `, keeping the ${me.fixed} flag${me.fixed > 1 ? "s" : ""} that were on the grid` : ""}. `;
   if (me.stopped) text += "You stopped the search: a bigger one may exist.";
   else if (me.complete) text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.")
     : me.fixed ? `This is the most flags possible around the ${me.fixed} you kept.` : "This is the biggest mega flag possible with these settings.";
   else text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.") : `The biggest found in ${time}. Search longer to try for a bigger one.`;
   if (me.ties.length > 1) text += ` There are other layouts with as many flags: use ‹ ›.`;
-  if (nRough) text += ` <span class="note">${nRough} join${nRough > 1 ? "s" : ""} only roughly match (orange marks).</span>`;
+  if (joins.length) text += ` Its joins score ${Math.round(joins.reduce((t, v) => t + v, 0) / joins.length * 100)}% on average, the weakest ${Math.round(Math.min(...joins) * 100)}%.`;
+  if (nRough) text += ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${me.cfg.threshold}% threshold (orange marks): a side that nothing else fits.</span>`;
   setStatus(text + fillText());
 }
 function fillText() {
@@ -505,17 +514,17 @@ async function drawStage(grid, filled) {
     for (let y = 1; y < rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + .5); ctx.lineTo(cols * tw, y * th + .5); ctx.stroke(); }
   }
   hideTip();
-  // rough joins: a short dashed orange mark across the border (not in the downloaded image)
-  const rough = runRough();
-  if (rough.size) {
+  // joins below the threshold: a short dashed orange mark across the border (not in the downloaded image)
+  if (run && run.cfg) {
+    const t = run.cfg.threshold / 100;
     const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3), len = th * 0.5, lw = Math.max(2, tw / 40);
     ctx.lineWidth = lw; ctx.setLineDash([lw * 1.6, lw * 1.2]);
     grid.forEach((row, y) => row.forEach((c, x) => {
       if (!c || Fictional.isFake(c)) return;
       const r = row[x + 1], b = grid[y + 1] && grid[y + 1][x];
       const marks = [];
-      if (r && rough.has(`${c} right ${r}`)) marks.push([(x + 1) * tw, y * th + (th - len) / 2, (x + 1) * tw, y * th + (th + len) / 2]);
-      if (b && rough.has(`${c} bottom ${b}`)) marks.push([x * tw + (tw - len) / 2, (y + 1) * th, x * tw + (tw + len) / 2, (y + 1) * th]);
+      if (r && !Fictional.isFake(r) && runScoreOf(c, "right", r) < t) marks.push([(x + 1) * tw, y * th + (th - len) / 2, (x + 1) * tw, y * th + (th + len) / 2]);
+      if (b && !Fictional.isFake(b) && runScoreOf(c, "bottom", b) < t) marks.push([x * tw + (tw - len) / 2, (y + 1) * th, x * tw + (tw + len) / 2, (y + 1) * th]);
       for (const [x0, y0, x1, y1] of marks) {
         for (const [col, off] of [["#fff", 0], ["#e07b12", lw * 1.4]]) {
           ctx.strokeStyle = col; ctx.lineDashOffset = off; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
@@ -552,7 +561,8 @@ async function fillGaps() {
   const grid = show.base;
   const result = await Fictional.fillGaps(grid, {
     level: run.cfg.strictness, tolerance: TOLERANCE, params: PARAMS, simplicity: opt.simplicity, cantons: opt.cantons,
-    real: { codes: DB.sets[run.cfg.flag_set], reuse: true, allowSelf: true },
+    real: { codes: DB.sets[run.cfg.flag_set], reuse: true, allowSelf: true,
+            fits: (c, side, nb) => adjacency(run.cfg.strictness, run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
     edgesOf: c => edgesOf(c, run.cfg.strictness),
   }, (n, t) => { btn.textContent = `Filling… ${n}/${t}`; });
   btn.disabled = false;
@@ -596,7 +606,7 @@ function leaveEdit(keep) {
 }
 /** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
 function fitsAt(x, y) {
-  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set, run.cfg.rough_min);
+  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set, run.cfg.threshold);
   const used = new Set(g.flat().filter(Boolean));
   const nbs = [];
   for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
@@ -705,45 +715,47 @@ async function selectFlag(c) {
   renderGrid();
   const box = $("#detail");
   box.hidden = false;
-  const adj = adjacency();
+  const adj = adjacency(), weak = weakMatches(), t = opt.threshold / 100;
   await ensureImgs([c]);
   const simp = canvas(300, 200);
   drawFlag(simp.getContext("2d"), c, "simplified", 0, 0, 300, 200);
-  const { rough, why: whyAll } = roughMatches();
-  const why = whyAll[c] || {};
   const side = s => {
-    const list = [...new Set(adj[c][s])].filter(o => o !== c).sort((a, b) => name(a).localeCompare(name(b)));
-    const isRough = o => rough.has(`${c} ${s} ${o}`);
-    const nRough = list.filter(isRough).length;
-    const because = why[s] === "mixed" ? "a mix of two colours: also plain sides of either colour"
-      : why[s] === "corners" ? "no exact match: matching once thin corner colours are ignored"
-      : why[s] ? `no exact match: the same colour on at least ${why[s]}% of the side` : "";
+    const score = o => scoreOf(c, s, o);
+    const list = [...new Set(adj[c][s])].filter(o => o !== c).sort((a, b) => score(b) - score(a));
+    const isWeak = o => weak.has(`${c} ${s} ${o}`);
+    const nWeak = list.filter(isWeak).length;
+    // the closest flags below the threshold, to see what lowering it would bring
+    const below = setCodes().filter(o => o !== c && !list.includes(o) && score(o) < t).sort((a, b) => score(b) - score(a)).slice(0, 4);
+    const compare = h("div", { class: "compare" });
+    const chip = (o, cls) => h("button", { class: "score-chip " + cls, type: "button",
+      title: `${name(o)}: ${Math.round(score(o) * 100)}%` + (cls === "weak" ? " (below the threshold: this side's best)" : cls === "below" ? " (below the threshold)" : ""),
+      onclick: () => showCompare(compare, c, s, o) }, flagImg(o), h("span", null, `${Math.round(score(o) * 100)}`));
     return h("div", { class: "side", "data-side": s },
-      h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` +
-        (nRough ? nRough === list.length ? ", roughly" : `, ${nRough} roughly` : "") : "nothing fits")),
-      because ? h("p", { class: "small muted" }, because) : null,
-      h("div", { class: "minis" }, list.map(o => h("button", { class: "mini" + (isRough(o) ? " rough" : ""), type: "button",
-        title: name(o) + (isRough(o) ? " (rough match)" : ""), onclick: () => selectFlag(o) }, flagImg(o)))));
+      h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` : "nothing fits")),
+      nWeak ? h("p", { class: "small muted" }, "Nothing reaches the threshold here: its best matches (dashed).") : null,
+      h("div", { class: "score-chips" }, list.map(o => chip(o, isWeak(o) ? "weak" : "ok"))),
+      below.length ? h("p", { class: "small muted below-label" }, "Closest below the threshold:") : null,
+      below.length ? h("div", { class: "score-chips" }, below.map(o => chip(o, "below"))) : null,
+      compare);
   };
-  const reason = Object.keys(why).length ? "Rough matches (dashed) stand in where no flag matches a side exactly." : "";
   box.replaceChildren(
     h("div", { class: "detail-head" },
-      h("div", null, h("h3", null, name(c)), reason ? h("p", { class: "small muted" }, reason) : null, h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
+      h("div", null, h("h3", null, name(c)),
+        h("p", { class: "small muted" }, "Numbers: how well the touching sides match (%). Click one to compare the two sides."),
+        h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
       h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
         h("figcaption", null, Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 ? "the flag" : "the real flag")),
       ...(Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 || DB.flags[c].shaped ? [] :
         [h("figure", null, flagImg(c, "big"), h("figcaption", null,
           DB.flags[c].tile ? "on its tile: background widened or narrowed" : "on its tile: stretched"))]),
-      h("figure", null, simp, h("figcaption", null, "its colours, as the matching reads them"))),
+      h("figure", null, simp, h("figcaption", null, "its colours, simplified"))),
     h("div", { class: "sides" }, SIDES.map(side)));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  showScores(c, box).catch(e => console.error(e));
 }
 
-/* ------------------------------------------------------------------ match scores (experimental) */
-// The real colours along each side (data/profiles.js, loaded when first needed) give each pair
-// of touching sides a score (core.sideScore). Shown under each side of the flag's detail, next
-// to the matching by colour runs, to tune the score before the search uses it.
+/* ------------------------------------------------------------------ comparing two sides */
+// The real colours along each side (data/profiles.js, loaded when first needed), to show why two
+// sides score what they do.
 let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
@@ -763,64 +775,36 @@ function profileOf(c, s) {
   if (!profCache.has(k)) profCache.set(k, P[s].map(core.decodeProfile));
   return profCache.get(k);
 }
-const SCORE_SHOWN = 12;
-async function showScores(c, box) {
-  await loadProfiles();
-  if (selected !== c) return;
-  const exact = adjacency(opt.strictness, opt.set, null);
-  const { rough } = roughMatches();
-  for (const s of SIDES) {
-    const el = box.querySelector(`.side[data-side="${s}"]`);
-    const mine = profileOf(c, s);
-    if (!el || !mine) continue;
-    const scored = [];
-    for (const o of setCodes()) {
-      if (o === c) continue;
-      const theirs = profileOf(o, OPPOSITE_SIDE[s]);
-      if (theirs) scored.push([o, core.sideScore(mine, theirs, opt.strictness)]);
-    }
-    scored.sort((a, b) => b[1].score - a[1].score);
-    const compare = h("div", { class: "compare" });
-    const chip = ([o, r]) => {
-      const today = exact[c][s].includes(o) ? "exact" : rough.has(`${c} ${s} ${o}`) ? "rough" : "none";
-      return h("button", { class: "score-chip " + today, type: "button",
-        title: `${name(o)}: score ${Math.round(r.score * 100)}%` + (today === "exact" ? ", an exact match today" : today === "rough" ? ", a rough match today" : ", no match today"),
-        onclick: () => showCompare(compare, c, s, o, r) }, flagImg(o), h("span", null, `${Math.round(r.score * 100)}`));
-    };
-    el.append(h("div", { class: "by-score" },
-      h("p", { class: "small muted" }, "By score (experimental): ", h("span", { class: "key exact" }, "exact today"), " ",
-        h("span", { class: "key rough" }, "rough today"), " ", h("span", { class: "key none" }, "no match today")),
-      h("div", { class: "score-chips" }, scored.slice(0, SCORE_SHOWN).map(chip)),
-      compare));
-  }
-}
 const OPPOSITE_SIDE = { top: "bottom", bottom: "top", left: "right", right: "left" };
 /** a side's colours as a strip, first sample on the left */
 function stripCanvas(p) {
   const cv = canvas(p.n, 1), ctx = cv.getContext("2d"), img = ctx.createImageData(p.n, 1);
-  for (let i = 0; i < p.n; i++) {
-    img.data.set([p.rgb[3 * i], p.rgb[3 * i + 1], p.rgb[3 * i + 2], p.alpha && !p.alpha[i] ? 0 : 255], 4 * i);
-  }
+  for (let i = 0; i < p.n; i++) img.data.set([p.rgb[3 * i], p.rgb[3 * i + 1], p.rgb[3 * i + 2], p.alpha && !p.alpha[i] ? 0 : 255], 4 * i);
   ctx.putImageData(img, 0, 0);
   cv.className = "strip";
   return cv;
 }
-function showCompare(box, c, s, o, r) {
-  const a = profileOf(c, s)[r.depths[0]], b = profileOf(o, OPPOSITE_SIDE[s])[r.depths[1]];
+async function showCompare(box, c, s, o) {
+  await loadProfiles();
+  const A = profileOf(c, s), B = profileOf(o, OPPOSITE_SIDE[s]);
+  if (!A || !B) return;
+  const r = core.sideScore(A, B, opt.strictness);
+  const a = A[r.depths[0]], b = B[r.depths[1]];
   const along = s === "top" || s === "bottom" ? "left to right" : "top to bottom";
   const depth = i => `${window.MEGAFLAG_PROFILES.depths[i] * 100}% in`;
   box.replaceChildren(
     h("div", { class: "compare-head" }, h("b", null, `${name(c)} (${s}) and ${name(o)}: ${Math.round(r.score * 100)}%`),
-      h("button", { class: "btn small", type: "button", onclick: () => box.replaceChildren() }, "\u2715")),
+      h("button", { class: "btn small", type: "button", onclick: () => selectFlag(o) }, `Open ${name(o)}`),
+      h("button", { class: "btn small", type: "button", "aria-label": "close", onclick: () => box.replaceChildren() }, "✕")),
     h("div", { class: "strips" },
       h("span", null, `${name(c)}, ${depth(r.depths[0])}`), stripCanvas(a),
       h("span", null, `${name(o)}, ${depth(r.depths[1])}`), stripCanvas(b)),
     h("p", { class: "small muted" }, `Colours ${along}. Colour agreement ${Math.round(r.agree * 100)}%` +
       (r.gradient ? `, gradient ${Math.round(r.gradient * 100)}% (a plain side next to a mix of its colour and one other)` : "") +
-      ". The best of the two depths of each side is used."));
+      ". Each side is read at two depths; the best pair counts."));
 }
 
-/* ------------------------------------------------------------------ rough matches threshold */
+/* ------------------------------------------------------------------ match threshold */
 const SIDE_WORD = { top: "top", right: "right", bottom: "bottom", left: "left" };
 /** two flags touching along a side: a on the side given, b beyond it */
 function pairView(m, label, cls) {
@@ -828,25 +812,37 @@ function pairView(m, label, cls) {
   const first = m.side === "top" || m.side === "left" ? m.b : m.a, second = first === m.a ? m.b : m.a;
   return h("figure", { class: "pair " + cls },
     h("div", { class: "pair-flags" + (vertical ? " vertical" : "") }, flagImg(first), flagImg(second)),
-    h("figcaption", null, h("b", null, label + ` ${Math.round(m.agree * 100)}%`), h("br"),
+    h("figcaption", null, h("b", null, label + ` ${Math.round(m.score * 100)}%`), h("br"),
       `${name(m.a)} (${SIDE_WORD[m.side]}) and ${name(m.b)}`));
 }
-function showRoughPreview() {
-  const box = $("#rough-preview"), out = $("#rough-value");
-  if (opt.roughMin == null) {
-    out.textContent = "off";
-    box.replaceChildren(h("p", { class: "small muted" }, "Only exact matches: sides that match no flag exactly stay without a neighbour."));
-    return;
+/** the weakest pair the threshold accepts and the best one it refuses */
+function thresholdEdges() {
+  const T = scoreTableOf(opt.strictness), codes = setCodes(), t = opt.threshold / 100;
+  let accepted = null, refused = null;
+  for (const a of codes) for (const b of codes) {
+    if (a === b) continue;
+    for (const side of ["right", "bottom"]) {
+      const v = core.pairScore(T, a, side, b);
+      if (v >= t) { if (!accepted || v < accepted.score) accepted = { a, side, b, score: v }; }
+      else if (!refused || v > refused.score) refused = { a, side, b, score: v };
+    }
   }
-  out.textContent = `at least ${opt.roughMin}% the same colour`;
-  const { accepted, refused, why } = roughMatches();
-  const sides = Object.values(why).reduce((n, w) => n + Object.keys(w).length, 0);
-  box.replaceChildren(
-    h("p", { class: "small muted" }, `${sides} side${sides === 1 ? "" : "s"} with no exact match get rough matches. ` +
-      "Always accepted: sides that match once thin corner colours are ignored, and a side mixing two colours next to a plain side of either."),
+  return { accepted, refused };
+}
+function showThresholdPreview() {
+  $("#threshold-value").textContent = `${opt.threshold}%`;
+  const { accepted, refused } = thresholdEdges();
+  const weak = weakMatches(), sides = new Set([...weak].map(k => k.split(" ").slice(0, 2).join(" ")));
+  const adj = adjacency(), pairs = Object.values(adj).reduce((n, a) => n + a.right.length + a.bottom.length, 0);
+  box_(sides.size, pairs, accepted, refused);
+}
+function box_(nWeak, pairs, accepted, refused) {
+  $("#threshold-preview").replaceChildren(
+    h("p", { class: "small muted" }, `${pairs} pairs of sides can touch. ` +
+      (nWeak ? `${nWeak} side${nWeak > 1 ? "s" : ""} with nothing above the threshold take their best match.` : "")),
     h("div", { class: "pairs" },
-      accepted ? pairView(accepted, "Loosest accepted:", "ok") : h("p", { class: "small muted" }, "No match needs a share this low."),
-      refused ? pairView(refused, "Closest refused:", "no") : h("p", { class: "small muted" }, "Nothing refused: every side has a neighbour.")));
+      accepted ? pairView(accepted, "Weakest accepted:", "ok") : h("p", { class: "small muted" }, "Nothing is accepted."),
+      refused ? pairView(refused, "Best refused:", "no") : h("p", { class: "small muted" }, "Nothing is refused.")));
 }
 
 /* ------------------------------------------------------------------ wiring */
@@ -865,11 +861,11 @@ function init() {
   bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)));
   bind("#time", "time", Number);
   bind("#strict", "strictness", v => v, () => { if (selected) selectFlag(selected); });
-  bind("#rough", "roughMin", v => +v > 90 ? null : +v, () => { showRoughPreview(); if (selected) selectFlag(selected); });
-  $("#rough").addEventListener("input", e => { opt.roughMin = +e.target.value > 90 ? null : +e.target.value; showRoughPreview(); });
-  bind("#set", "set", v => v, showRoughPreview);
-  bind("#strict", "strictness", v => v, showRoughPreview);
-  showRoughPreview();
+  bind("#threshold", "threshold", Number, () => { showThresholdPreview(); if (selected) selectFlag(selected); });
+  $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
+  bind("#set", "set", v => v, showThresholdPreview);
+  bind("#strict", "strictness", v => v, showThresholdPreview);
+  showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
   bind("#look", "look", v => v, () => { if (show.grid) drawStage(show.grid, show.filled); });
