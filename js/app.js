@@ -4,11 +4,12 @@
 
 const DB = window.MEGAFLAG_DB;
 const core = MegaFlagCore();
-const { SIDES, NAMES } = core;
+const { SIDES } = core;
 const PARAMS = core.DEFAULT_PARAMS;
 const ALL_CODES = Object.keys(DB.flags);
 const PAL = DB.palette;                                    // colour name -> [r, g, b]
-const LETTER_TO_NAME = Object.fromEntries(Object.entries(DB.letters).map(([n, l]) => [l, n]));
+// the colour groups the made-up flags in the gaps are designed with (matching uses the scores)
+const LEVEL = "loose";
 const GAP = "#dfe2e7";
 const TOLERANCE = PARAMS.tolerance;
 const SETS = [
@@ -59,8 +60,8 @@ function hideTip() { tip.classList.remove("show"); }
 
 /* ------------------------------------------------------------------ settings */
 const opt = {
-  set: "iso", strictness: "loose", rows: 6, cols: 8, time: 15, nolimit: false, start: "",
-  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 80,
+  set: "iso", rows: 6, cols: 8, time: 15, nolimit: false, start: "",
+  simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 80,
 };
 
 /* ------------------------------------------------------------------ flag data */
@@ -83,35 +84,34 @@ const setCodes = () => DB.sets[opt.set];
 const Fictional = MegaFlagFictional(core, PAL, {
   gridOf: c => FLAGS[c] && FLAGS[c].grid,
   nameOf: c => DB.flags[c] ? DB.flags[c].name : c,
-  drawReal: (ctx, c, x, y, w, hgt, style) => drawFlag(ctx, c, style, x, y, w, hgt),
+  drawReal: (ctx, c, x, y, w, hgt) => drawFlag(ctx, c, x, y, w, hgt),
 });
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 
 const adjCache = new Map(), weakCache = new Map(), tableCache = new Map();
-/** the match score of every pair of sides at a colour matching (data/scores.js) */
-function scoreTableOf(level) {
-  if (!tableCache.has(level)) tableCache.set(level, core.unpackScoreTable({ codes: window.MEGAFLAG_SCORES.codes, ...window.MEGAFLAG_SCORES.levels[level] }));
-  return tableCache.get(level);
+/** the match score of every pair of sides (data/scores.js) */
+function scoreTableOf() {
+  if (!tableCache.has("all")) tableCache.set("all", core.unpackScoreTable(window.MEGAFLAG_SCORES));
+  return tableCache.get("all");
 }
 /** score of side `side` of a against b (b beyond that side) */
-const scoreOf = (a, side, b, level = opt.strictness) => core.pairScore(scoreTableOf(level), a, side, b);
+const scoreOf = (a, side, b) => core.pairScore(scoreTableOf(), a, side, b);
 // Flags may touch where their sides score `threshold` (%) or more; a side with nothing that
 // reaches it takes its best-scoring flags ("weak" matches), so that every side has a neighbour.
-function adjacency(level = opt.strictness, set = opt.set, threshold = opt.threshold) {
-  const key = level + "|" + set + "|" + threshold;
+function adjacency(set = opt.set, threshold = opt.threshold) {
+  const key = set + "|" + threshold;
   if (!adjCache.has(key)) {
-    const { adj, weak } = core.scoreAdjacency(scoreTableOf(level), new Set(DB.sets[set]), threshold / 100);
+    const { adj, weak } = core.scoreAdjacency(scoreTableOf(), new Set(DB.sets[set]), threshold / 100);
     adjCache.set(key, adj); weakCache.set(key, weak);
   }
   return adjCache.get(key);
 }
 /** the weak matches ("a side b") of these settings */
-function weakMatches(level = opt.strictness, set = opt.set, threshold = opt.threshold) {
-  adjacency(level, set, threshold);
-  return weakCache.get(level + "|" + set + "|" + threshold);
+function weakMatches(set = opt.set, threshold = opt.threshold) {
+  adjacency(set, threshold);
+  return weakCache.get(set + "|" + threshold);
 }
-/** scores as the current run sees them */
-const runScoreOf = (a, side, b) => scoreOf(a, side, b, run.cfg.strictness);
+const runScoreOf = scoreOf;
 
 /* ------------------------------------------------------------------ images */
 const imgPromises = new Map(), imgReady = new Map();
@@ -170,49 +170,10 @@ function drawFitted(ctx, c, x, y, w, hgt) {
   const ww = g.shaped ? Math.min(w, Math.round(g.bw * hgt / g.bh)) : w;
   ctx.drawImage(im, g.bx, g.by, g.bw, g.bh, x, y, ww, hgt);
 }
-const tileCache = new Map();
-function pixelCanvas(c, level) {
-  const key = `px|${c}|${level}`;
-  if (tileCache.has(key)) return tileCache.get(key);
-  const grid = FLAGS[c].grid;
-  const cv = canvas(grid[0].length, grid.length), ctx = cv.getContext("2d");
-  const img = ctx.createImageData(cv.width, cv.height), d = img.data;
-  let p = 0;
-  for (const row of grid) for (const ch of row) {
-    const n = LETTER_TO_NAME[ch];
-    if (n !== core.NONE) { const col = PAL[core.fold(n, level)]; d[p] = col[0]; d[p + 1] = col[1]; d[p + 2] = col[2]; d[p + 3] = 255; }
-    p += 4;
-  }
-  ctx.putImageData(img, 0, 0);
-  tileCache.set(key, cv);
-  return cv;
-}
-/* the flag in the reduced palette, as the matching sees it */
-function simplifiedCanvas(c, w, hgt, level) {
-  const key = `s|${c}|${w}|${hgt}|${level}`;
-  if (tileCache.has(key)) return tileCache.get(key);
-  if (tileCache.size > 3000) tileCache.clear();
-  const src = canvas(w, hgt), sctx = src.getContext("2d", { willReadFrequently: true });
-  drawFitted(sctx, c, 0, 0, w, hgt);
-  const cls = core.classifyPixels(sctx.getImageData(0, 0, w, hgt).data, PARAMS);
-  const lut = core.foldLut(level);
-  const rgba = [...NAMES.map(n => [...PAL[n], 255]), [0, 0, 0, 0]];
-  const cv = canvas(w, hgt), ctx = cv.getContext("2d");
-  const img = ctx.createImageData(w, hgt), d = img.data;
-  for (let p = 0; p < cls.length; p++) {
-    const col = rgba[lut[cls[p]]];
-    d[p * 4] = col[0]; d[p * 4 + 1] = col[1]; d[p * 4 + 2] = col[2]; d[p * 4 + 3] = col[3];
-  }
-  ctx.putImageData(img, 0, 0);
-  tileCache.set(key, cv);
-  return cv;
-}
 /** One flag tile; its image must be loaded (ensureImgs). */
-function drawFlag(ctx, c, style, x, y, w, hgt, level = opt.strictness) {
-  if (Fictional.isFake(c)) { Fictional.draw(ctx, c, x, y, w, hgt, style); return; }
-  if (style === "simplified" && canRead) ctx.drawImage(simplifiedCanvas(c, Math.max(1, Math.round(w)), Math.max(1, Math.round(hgt)), level), x, y, w, hgt);
-  else if (style === "simplified") { ctx.imageSmoothingEnabled = false; ctx.drawImage(pixelCanvas(c, level), x, y, w, hgt); ctx.imageSmoothingEnabled = true; }
-  else drawFitted(ctx, c, x, y, w, hgt);
+function drawFlag(ctx, c, x, y, w, hgt) {
+  if (Fictional.isFake(c)) { Fictional.draw(ctx, c, x, y, w, hgt); return; }
+  drawFitted(ctx, c, x, y, w, hgt);
 }
 
 /** The mega flag on a canvas: tile width tw, gaps in light grey, filled-in flags outlined. */
@@ -224,7 +185,7 @@ async function renderMega(grid, tw, scale, filled) {
   const ctx = cv.getContext("2d");
   ctx.scale(scale, scale);
   ctx.fillStyle = GAP; ctx.fillRect(0, 0, cols * tw, rows * th);
-  grid.forEach((row, y) => row.forEach((c, x) => { if (c) drawFlag(ctx, c, opt.look, x * tw, y * th, tw, th); }));
+  grid.forEach((row, y) => row.forEach((c, x) => { if (c) drawFlag(ctx, c, x * tw, y * th, tw, th); }));
   if (filled) {
     // dashed outline on what was filled in: dark = made up, orange = made up with approximate
     // edges, green = a flag of the mega flag used again
@@ -310,14 +271,14 @@ function searchConfig() {
     max_rows: opt.nolimit ? null : opt.rows, max_cols: opt.nolimit ? null : opt.cols,
     max_states: null, max_flags: null, reuse_flags: false, prune: true, group_flags: true,
     find_ties: true, random_order: true, seed: Math.floor(Math.random() * 2 ** 31),
-    strictness: opt.strictness, flag_set: opt.set,
+    flag_set: opt.set,
     threshold: opt.threshold,
   };
   // the scores of the pairs that may touch, for the search to prefer the best ones
-  const adj = adjacency(cfg.strictness, cfg.flag_set, cfg.threshold), scores = {};
+  const adj = adjacency(cfg.flag_set, cfg.threshold), scores = {};
   for (const a of Object.keys(adj)) {
-    for (const b of adj[a].right) scores[`${a} right ${b}`] = scoreOf(a, "right", b, cfg.strictness);
-    for (const b of adj[a].bottom) scores[`${a} bottom ${b}`] = scoreOf(a, "bottom", b, cfg.strictness);
+    for (const b of adj[a].right) scores[`${a} right ${b}`] = scoreOf(a, "right", b);
+    for (const b of adj[a].bottom) scores[`${a} bottom ${b}`] = scoreOf(a, "bottom", b);
   }
   cfg.scores = scores;
   return cfg;
@@ -329,11 +290,11 @@ async function make(timeOverride, fixed) {
   const cfg = searchConfig();
   if (fixed) {
     // continue from a grid edited by hand: keep its flags where they are, with the flag set and
-    // colour matching they were placed with
+    // threshold they were placed with
     Object.assign(cfg, { mode: "rect", max_rows: show.base.length, max_cols: show.base[0].length, fixed,
-                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set, threshold: run.cfg.threshold, scores: run.cfg.scores });
+                         flag_set: run.cfg.flag_set, threshold: run.cfg.threshold, scores: run.cfg.scores });
   } else show.hand = new Set();
-  const adj = adjacency(cfg.strictness, cfg.flag_set, cfg.threshold);
+  const adj = adjacency(cfg.flag_set, cfg.threshold);
   const probe = new core.MegaFlagSearch(cfg, adj);
   const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
   const watching = opt.watch;
@@ -386,7 +347,7 @@ function finishRun(me, ok) {
   // places do not make another layout: each flag is compared by its neighbours on the sides
   // where it touches another flag (a side on the edge or next to a gap does not count), so two
   // flags with the same neighbours on those sides are the same there.
-  const exact = adjacency(me.cfg.strictness, me.cfg.flag_set, me.cfg.threshold);
+  const exact = adjacency(me.cfg.flag_set, me.cfg.threshold);
   const sideSig = new Map();
   const sigOf = (c, s) => {
     const k = c + " " + s;
@@ -560,10 +521,10 @@ async function fillGaps() {
   btn.disabled = true;
   const grid = show.base;
   const result = await Fictional.fillGaps(grid, {
-    level: run.cfg.strictness, tolerance: TOLERANCE, params: PARAMS, simplicity: opt.simplicity, cantons: opt.cantons,
+    level: LEVEL, tolerance: TOLERANCE, params: PARAMS, simplicity: opt.simplicity, cantons: opt.cantons,
     real: { codes: DB.sets[run.cfg.flag_set], reuse: true, allowSelf: true,
-            fits: (c, side, nb) => adjacency(run.cfg.strictness, run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
-    edgesOf: c => edgesOf(c, run.cfg.strictness),
+            fits: (c, side, nb) => adjacency(run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
+    edgesOf: c => edgesOf(c, LEVEL),
   }, (n, t) => { btn.textContent = `Filling… ${n}/${t}`; });
   btn.disabled = false;
   const inSearch = new Set(grid.flat().filter(Boolean));
@@ -606,7 +567,7 @@ function leaveEdit(keep) {
 }
 /** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
 function fitsAt(x, y) {
-  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set, run.cfg.threshold);
+  const g = show.base, adj = adjacency(run.cfg.flag_set, run.cfg.threshold);
   const used = new Set(g.flat().filter(Boolean));
   const nbs = [];
   for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
@@ -691,7 +652,7 @@ function drawWatch() {
   }
   const missing = t.placed.map(p => p[2]).filter(c => !imgReady.has(fileOf(c)));
   if (missing.length) ensureImgs(missing).then(drawWatchSoon);
-  for (const [x, y, c] of t.placed) drawFlag(ctx, c, "original", px(x) + 1, py(y) + 1, tw - 1, th - 1);
+  for (const [x, y, c] of t.placed) drawFlag(ctx, c, px(x) + 1, py(y) + 1, tw - 1, th - 1);
   ctx.strokeStyle = "#14213d"; ctx.lineWidth = 2;
   ctx.strokeRect(px(0) + 1, py(0) + 1, tw - 1, th - 1);
   ctx.lineWidth = 1;
@@ -717,8 +678,6 @@ async function selectFlag(c) {
   box.hidden = false;
   const adj = adjacency(), weak = weakMatches(), t = opt.threshold / 100;
   await ensureImgs([c]);
-  const simp = canvas(300, 200);
-  drawFlag(simp.getContext("2d"), c, "simplified", 0, 0, 300, 200);
   const side = s => {
     const score = o => scoreOf(c, s, o);
     const list = [...new Set(adj[c][s])].filter(o => o !== c).sort((a, b) => score(b) - score(a));
@@ -747,8 +706,7 @@ async function selectFlag(c) {
         h("figcaption", null, Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 ? "the flag" : "the real flag")),
       ...(Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 || DB.flags[c].shaped ? [] :
         [h("figure", null, flagImg(c, "big"), h("figcaption", null,
-          DB.flags[c].tile ? "on its tile: background widened or narrowed" : "on its tile: stretched"))]),
-      h("figure", null, simp, h("figcaption", null, "its colours, simplified"))),
+          DB.flags[c].tile ? "on its tile: background widened or narrowed" : "on its tile: stretched"))])),
     h("div", { class: "sides" }, SIDES.map(side)));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -788,7 +746,7 @@ async function showCompare(box, c, s, o) {
   await loadProfiles();
   const A = profileOf(c, s), B = profileOf(o, OPPOSITE_SIDE[s]);
   if (!A || !B) return;
-  const r = core.sideScore(A, B, opt.strictness);
+  const r = core.sideScore(A, B);
   const a = A[r.depths[0]], b = B[r.depths[1]];
   const along = s === "top" || s === "bottom" ? "left to right" : "top to bottom";
   const depth = i => `${window.MEGAFLAG_PROFILES.depths[i] * 100}% in`;
@@ -817,7 +775,7 @@ function pairView(m, label, cls) {
 }
 /** the weakest pair the threshold accepts and the best one it refuses */
 function thresholdEdges() {
-  const T = scoreTableOf(opt.strictness), codes = setCodes(), t = opt.threshold / 100;
+  const T = scoreTableOf(), codes = setCodes(), t = opt.threshold / 100;
   let accepted = null, refused = null;
   for (const a of codes) for (const b of codes) {
     if (a === b) continue;
@@ -860,15 +818,12 @@ function init() {
   bind("#rows", "rows", v => Math.max(2, Math.min(30, +v || 5)));
   bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)));
   bind("#time", "time", Number);
-  bind("#strict", "strictness", v => v, () => { if (selected) selectFlag(selected); });
   bind("#threshold", "threshold", Number, () => { showThresholdPreview(); if (selected) selectFlag(selected); });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
   bind("#set", "set", v => v, showThresholdPreview);
-  bind("#strict", "strictness", v => v, showThresholdPreview);
   showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
-  bind("#look", "look", v => v, () => { if (show.grid) drawStage(show.grid, show.filled); });
   bind("#simplicity", "simplicity", Number, () => { if (show.filled) { show.filled = null; fillGaps(); } });
   bind("#cantons", "cantons", Boolean, () => { if (show.filled) { show.filled = null; fillGaps(); } });
   $("#go").addEventListener("click", () => make());

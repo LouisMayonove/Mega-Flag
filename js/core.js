@@ -960,9 +960,9 @@ function MegaFlagCore() {
     plain: 8,       // a side is plain when its samples are this close to their mean colour
     change: 15,     // a colour change between two samples, for the gradient
     gradient: 0.8,  // score of a plain side next to a side mixing its colour with one other
-    // weight of lightness in the colour distance, per colour matching: relaxed puts light blue
-    // with blue and maroon with red, colours that differ mostly in lightness
-    lightness: { loose: 0.35, medium: 0.6, strict: 1 },
+    // weight of lightness in the colour distance: low, so that light blue goes with blue and
+    // maroon with red, colours that differ mostly in lightness
+    lightness: 0.35,
   };
   function srgbToOklab(r, g, b) {
     const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
@@ -1091,8 +1091,8 @@ function MegaFlagCore() {
    * that touches it: { score, agree, gradient, depths: [ia, ib] }. Every pair of depths is tried
    * and the best kept, so an ornament just inside the border (Kazakhstan) does not count.
    */
-  function sideScore(A, B, strictness = "loose") {
-    const kL = SCORE.lightness[strictness] != null ? SCORE.lightness[strictness] : 1;
+  function sideScore(A, B) {
+    const kL = SCORE.lightness;
     let best = { score: 0, agree: 0, gradient: 0, depths: [0, 0] };
     for (let ia = 0; ia < A.length; ia++) for (let ib = 0; ib < B.length; ib++) {
       const agree = agreement(A[ia], B[ib], kL);
@@ -1107,12 +1107,12 @@ function MegaFlagCore() {
    * { codes, index: Map(code -> i), right: Float32Array n*n (right side of i against left side
    * of j at i*n+j), bottom: likewise (bottom of i against top of j) }.
    */
-  function scoreTable(codes, profileOf, strictness = "loose") {
+  function scoreTable(codes, profileOf) {
     const n = codes.length, right = new Float32Array(n * n), bottom = new Float32Array(n * n);
     const P = codes.map(c => ({ right: profileOf(c, "right"), left: profileOf(c, "left"), bottom: profileOf(c, "bottom"), top: profileOf(c, "top") }));
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      right[i * n + j] = P[i].right && P[j].left ? sideScore(P[i].right, P[j].left, strictness).score : 0;
-      bottom[i * n + j] = P[i].bottom && P[j].top ? sideScore(P[i].bottom, P[j].top, strictness).score : 0;
+      right[i * n + j] = P[i].right && P[j].left ? sideScore(P[i].right, P[j].left).score : 0;
+      bottom[i * n + j] = P[i].bottom && P[j].top ? sideScore(P[i].bottom, P[j].top).score : 0;
     }
     return { codes, index: new Map(codes.map((c, i) => [c, i])), right, bottom };
   }

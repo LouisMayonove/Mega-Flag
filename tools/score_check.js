@@ -1,7 +1,7 @@
 // Check the match scores against known cases, to tune core.SCORE (then run
 // tools/score_table.js again).
 //
-//     node tools/score_check.js [set] [colour matching] [threshold]   (default: iso loose 0.8)
+//     node tools/score_check.js [set] [threshold]   (default: iso 0.8)
 //
 // Scores every pair of touching sides live from data/profiles.js and prints how many pairs
 // reach the threshold, the sides that nothing reaches it with, and the reference cases with
@@ -11,7 +11,7 @@ const ROOT = require("path").resolve(__dirname, "..");
 require(ROOT + "/data/db.js"); require(ROOT + "/data/profiles.js");
 const { MegaFlagCore } = require(ROOT + "/js/core.js");
 const core = MegaFlagCore(), DB = window.MEGAFLAG_DB, PR = window.MEGAFLAG_PROFILES;
-const [set = "iso", level = "loose", th = "0.8"] = process.argv.slice(2);
+const [set = "iso", th = "0.8"] = process.argv.slice(2);
 const threshold = +th;
 const nm = c => DB.flags[c].name;
 
@@ -41,11 +41,11 @@ const profileOf = (c, s) => {
   return cache.get(k);
 };
 const t0 = Date.now();
-const T = core.scoreTable(codes, profileOf, level);
+const T = core.scoreTable(codes, profileOf);
 const { adj, weak } = core.scoreAdjacency(T, new Set(codes), threshold);
 const pairs = Object.values(adj).reduce((n, a) => n + a.right.length + a.bottom.length, 0);
 const weakSides = new Set([...weak].map(k => k.split(" ").slice(0, 2).join(" ")));
-console.log(`${set}, ${level}, threshold ${threshold}: ${codes.length} flags scored in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+console.log(`${set}, threshold ${threshold}: ${codes.length} flags scored in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 console.log(`${pairs} pairs of sides can touch; ${weakSides.size} sides take their best match (nothing reaches the threshold)`);
 const all = [];
 for (const a of codes) for (const b of codes) if (a !== b) for (const s of ["right", "bottom"]) all.push(core.pairScore(T, a, s, b));
