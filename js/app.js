@@ -567,7 +567,7 @@ function describe() {
     return;
   }
   const full = me.score === rows * cols;
-  let text = `<b>${me.score} flags</b> · ${rows} × ${cols}${me.fixed ? ` · around ${me.fixed} pinned` : ""}`;
+  let text = `<b>${me.score} flag${me.score === 1 ? "" : "s"}</b> · ${rows} × ${cols}${me.fixed ? ` · around ${me.fixed} pinned` : ""}`;
   if (me.stopped) text += " · stopped";
   else if (!full && me.complete) text += " · the most possible";
   else if (!full) text += ` · best in ${me.budget >= 60 ? `${me.budget / 60} min` : `${me.budget} s`}`;
@@ -978,8 +978,8 @@ function init() {
     e.addEventListener("change", read);
   };
   bind("#set", "set", v => v, () => { fillStarts(); renderGrid(); if (selected && !setCodes().includes(selected)) { selected = null; $("#detail").hidden = true; } else if (selected) selectFlag(selected); });
-  bind("#rows", "rows", v => Math.max(2, Math.min(30, +v || 5)), resizeGrid);
-  bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)), resizeGrid);
+  bind("#rows", "rows", v => Math.max(1, Math.min(30, +v || 5)), resizeGrid);
+  bind("#cols", "cols", v => Math.max(1, Math.min(30, +v || 5)), resizeGrid);
   bind("#time", "time", Number);
   bind("#threshold", "threshold", Number, () => { showThresholdPreview(); if (selected) selectFlag(selected); });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
