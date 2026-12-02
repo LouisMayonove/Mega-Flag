@@ -7,7 +7,8 @@
  *              colour differs (a boundary shifted by less than the tolerance
  *              does not count), 0 = perfect match;
  * complexity = c / (c + 2) with c = 0.5 * (colours - 1) + 0.35 * boundary length
- *              (in flag heights), measured on the drawn design, 0 = plain field;
+ *              (in flag heights) + 0.3 * (regions - 1) + 0.8 * thinness of slivers,
+ *              measured on the drawn design, 0 = plain field;
  * a (0..1) is the simplicity weight. a = 0 keeps the most accurate design (the
  * simplest among equally accurate ones); larger a accepts edges that differ
  * from the neighbours in exchange for simpler flags.
@@ -405,9 +406,15 @@ function MegaFlagFictional(core, PAL) {
   }
   function drawDesign(ctx, d, x, y, w, h) {
     ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
     ctx.translate(x, y);
     const X = t => Math.round(t * w), Y = t => Math.round(t * h);
-    const rect = (c, x0, y0, x1, y1) => { ctx.fillStyle = rgb(c); ctx.fillRect(X(x0), Y(y0), X(x1) - X(x0), Y(y1) - Y(y0)); };
+    // blocks overlap by half a pixel (clipped at the flag's border): at fractional device
+    // positions, rectangles that only touch leave faint seams between them
+    const rect = (c, x0, y0, x1, y1) => {
+      ctx.fillStyle = rgb(c);
+      ctx.fillRect(X(x0), Y(y0), X(x1) - X(x0) + (x1 < 1 ? 0.5 : 0), Y(y1) - Y(y0) + (y1 < 1 ? 0.5 : 0));
+    };
     if (d.kind === "h") for (const [c, a, b] of d.stripes) rect(c, 0, a, 1, b);
     else if (d.kind === "v") for (const [c, a, b] of d.stripes) rect(c, a, 0, b, 1);
     else if (d.kind === "quad") {
@@ -522,7 +529,29 @@ function MegaFlagFictional(core, PAL) {
     // boundary length: differing neighbour pairs overcount a diagonal by sqrt 2 and boundary
     // pixels undercount it by sqrt 2; their geometric mean is right for any direction
     const length = Math.sqrt((hd + vd) * bp) / h;
-    const c = 0.5 * Math.max(0, colours - 1) + 0.35 * length;
+    // regions: every separate area counts, and thin ones (slivers) count more.
+    // thickness of a region = 2 * area / perimeter (the width of a stripe, half the side of a square)
+    const comp = new Int32Array(n).fill(-1), stack = [];
+    let regions = 0, thin = 0;
+    for (let p0 = 0; p0 < n; p0++) {
+      if (comp[p0] >= 0 || masked(p0 % w, Math.floor(p0 / w))) continue;
+      let area = 0, per = 0;
+      comp[p0] = p0; stack.push(p0);
+      while (stack.length) {
+        const p = stack.pop(), x = p % w, y = Math.floor(p / w);
+        area++;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const qx = x + dx, qy = y + dy, q = qy * w + qx;
+          if (qx < 0 || qy < 0 || qx >= w || qy >= h || masked(qx, qy) || col[q] !== col[p]) { per++; continue; }
+          if (comp[q] < 0) { comp[q] = p0; stack.push(q); }
+        }
+      }
+      if (area < 0.01 * n) continue;                           // noise
+      regions++;
+      const t = 2 * area / per / h;                            // in flag heights
+      if (t < 0.16) thin += (0.16 - t) / 0.16;
+    }
+    const c = 0.5 * Math.max(0, colours - 1) + 0.35 * length + 0.3 * Math.max(0, regions - 1) + 0.8 * thin;
     return c / (c + 2);
   }
   /** share of the required edge whose colour is not found within +-tol on the design's edge */
@@ -559,7 +588,7 @@ function MegaFlagFictional(core, PAL) {
     for (const v of fixed.length ? [req, mainAll] : [req])
       for (const f of [fitTri, fitBand, fitBend]) f(v, pick).forEach(add);
     // rectangular blocks, coarse and fine
-    for (const v of fixed.length ? [req, mainAll] : []) for (const [nx, ny] of [[3, 2], [6, 4]]) add(fitGrid(v, nx, ny));
+    for (const v of fixed.length ? [req, mainAll] : []) for (const [nx, ny] of [[3, 2], [4, 3]]) add(fitGrid(v, nx, ny));
     const variants = [];
     for (let m = 1; m < (1 << fixed.length); m++) {             // every non-empty subset of the fixed sides
       const sub = {};
