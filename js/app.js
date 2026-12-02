@@ -1103,6 +1103,10 @@ function mountResult(box, res) {
   const grid = filled ? filled.grid : res.grid;
   const approx = filled ? filled.fakes.filter(id => !Fictional.get(id).exact).length : 0;
   const reusedAt = new Set(filled ? filled.reused.map(u => u.y + "," + u.x) : []);
+  // real flags the first fill wave placed that the search did not use: proof that it was capped
+  const inSearch = new Set(res.grid.flat().filter(Boolean));
+  const added = filled ? [...new Set(filled.reused.map(u => u.code).filter(c => !inSearch.has(c)))] : [];
+  const nReused = filled ? filled.reused.filter(u => inSearch.has(u.code)).length : 0;
   const nav = res.nav;
   const navBox = nav ? h("span", { class: "tie-nav", title: "Other mega flags with the same number of flags, found by the search (from this start flag and the others). " +
       "Branch and bound skips branches that can only equal the best, so there may be more." },
@@ -1114,8 +1118,15 @@ function mountResult(box, res) {
     navBox,
     h("span", null, `${rows} × ${cols}`),
     ...(res.info || []).map(([k, v]) => h("span", { class: "muted" }, `${k}: `, h("span", { style: "color:var(--text)" }, v))),
-    res.complete === true ? h("span", { class: "pill" }, "exhaustive") : res.complete === false ? h("span", { class: "pill warn" }, "stopped early") : null,
-    filled && filled.reused.length ? h("span", { class: "pill reused", title: "Real flags used again where they match all their neighbours" }, `+ ${filled.reused.length} reused`) : null,
+    res.complete === true ? h("span", { class: "pill", title: "Every start flag was searched completely: no bigger mega flag exists" }, "exhaustive")
+      : res.complete === false ? h("span", { class: "pill warn", title: res.capped
+          ? `${res.capped} of ${res.starts} start flags hit the state or time limit. A bigger mega flag that begins with one of them may have been missed: raise the limit to search them completely.`
+          : "The search hit the state or time limit: a bigger mega flag may exist" },
+        res.capped ? `stopped early: ${res.capped} of ${res.starts} start flags` : "stopped early") : null,
+    added.length ? h("span", { class: "pill warn", title: `${added.map(c => name(c)).join(", ")}: real flag${added.length > 1 ? "s" : ""} not in the mega flag that fit${added.length > 1 ? "" : "s"} a gap. ` +
+        "So a bigger mega flag exists; the search was stopped before it found it (raise the state or time limit)." },
+      `${added.length} unused flag${added.length > 1 ? "s" : ""} fit${added.length > 1 ? "" : "s"} a gap`) : null,
+    nReused ? h("span", { class: "pill reused", title: "Real flags of the mega flag used again where they match all their neighbours" }, `+ ${nReused} reused`) : null,
     filled ? h("span", { class: "pill fict" }, `+ ${filled.fakes.length} fictional`) : null,
     filled && approx ? h("span", { class: "pill warn", title: "Edges that do not fully match their neighbours: the simplicity setting accepted a simpler design" },
       `${approx} approximate`) : null,
@@ -1190,7 +1201,8 @@ function mountResult(box, res) {
           (f.exact ? "edges match every neighbour" : `approximate: ${Math.round(f.mismatch * 100)}% of its shared edges differ`) +
           `<br>simplicity: ${Math.round((1 - f.complexity) * 100)}%<br>${where}`, ev);
       }
-      else if (c && reusedAt.has(y + "," + x)) showTip(`<b>${esc(name(c))}</b> (${c})<br>reused: used again to fill a gap<br>${where}`, ev);
+      else if (c && reusedAt.has(y + "," + x)) showTip(`<b>${esc(name(c))}</b> (${c})<br>` + (inSearch.has(c)
+        ? "reused: used again to fill a gap" : "fills a gap; not in the mega flag the search found, which was stopped early") + `<br>${where}`, ev);
       else if (c) showTip(`<b>${esc(name(c))}</b> (${c})<br>${where}`, ev);
       else showTip(`<span class="tt-muted">gap</span>${filled ? "<br>could not be filled" : ""}`, ev);
     });
@@ -1416,6 +1428,11 @@ async function runSearch() {
   collectTies(best.score);
   showStartResult(sState.results.indexOf(best));
 }
+function runCompleteness() {
+  const done = sState.results.filter(Boolean);
+  const capped = done.filter(r => !r.complete).length + (sState.starts.length - done.length);
+  return { complete: capped === 0, capped, starts: sState.starts.length };
+}
 /** Every distinct mega flag with the best score, from all start flags, in start order. */
 function collectTies(score) {
   const ties = [], seen = new Set();
@@ -1476,12 +1493,13 @@ function showStartResult(i, tie) {
   const used = [...new Set(res.placements.map(p => p[2]))].sort();
   const json = {
     config: { ...cfg, verbose: false }, score: res.score, rows: res.rows, cols: res.cols, start: res.start,
-    complete: res.complete, grid, names: Object.fromEntries(used.map(c => [c, name(c)])),
+    complete: runCompleteness().complete, start_complete: res.complete, grid, names: Object.fromEntries(used.map(c => [c, name(c)])),
     ...(nav ? { tied_solution: tie + 1, tied_solutions_found: n } : {}),
     web: { boundary_tolerance: meta.tolerance, allow_self: meta.allowSelf, edges: meta.custom ? "re-extracted in browser" : "reference" },
   };
   mountResult($("#s-result"), {
-    grid, strictness: meta.strictness, complete: res.complete, json, nav,
+    // the whole run, not this start flag alone
+    grid, strictness: meta.strictness, json, nav, ...runCompleteness(),
     filename: `megaflag_${meta.set}_${meta.strictness}_${cfg.mode}_${cfg.search}${cfg.reuse_flags ? "_reuse" : ""}${nav ? "_" + (tie + 1) : ""}`,
     info: [["start", `${name(res.start)} (${res.start})`], ["states", fmt(res.states)], ["set", meta.set], ["strictness", meta.strictness]],
   });
