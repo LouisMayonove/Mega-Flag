@@ -104,6 +104,7 @@ label { font-size: .8rem; color: var(--text-2); }
 }
 .stage canvas.mega { display: block; max-width: 100%; height: auto; box-shadow: 0 2px 14px rgba(20, 33, 61, .18); }
 .placeholder { color: var(--text-2); }
+.stage canvas.intro { display: block; max-width: 100%; border-radius: 4px; }
 .status { text-align: center; margin: 14px auto 6px; max-width: 760px; color: var(--text); }
 .status .note { color: #a4520f; }
 

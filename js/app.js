@@ -268,6 +268,89 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
   return { promise, stop: () => finish(false) };
 }
 
+/* ------------------------------------------------------------------ the intro */
+// Before the first mega flag: every flag of the set on 5 rows, in the order of their average
+// colour, sliding from left to right until a mega flag is made.
+const intro = { on: false, raf: 0, cv: null, order: [], colour: new Map() };
+/** a flag's average colour, from its small grid of palette colours: [r, g, b] */
+function averageColour(c) {
+  const letters = Object.fromEntries(Object.entries(DB.letters).map(([n, l]) => [l, n]));
+  const sum = [0, 0, 0];
+  let k = 0;
+  for (const row of DB.flags[c].grid) for (const ch of row) {
+    const col = PAL[letters[ch]];
+    if (!col) continue;
+    for (let i = 0; i < 3; i++) sum[i] += col[i];
+    k++;
+  }
+  return k ? sum.map(v => Math.round(v / k)) : [200, 200, 200];
+}
+/** colourful flags round the colour wheel (red first), then the greyish ones from white to black */
+function colourOrder(codes) {
+  const key = c => {
+    const [r, g, b] = intro.colour.get(c).map(v => v / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    let hue = 0;
+    if (d) hue = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return s < 0.18 || l < 0.12 ? [1, -l] : [0, hue];
+  };
+  const keys = new Map(codes.map(c => [c, key(c)]));
+  return [...codes].sort((a, b) => keys.get(a)[0] - keys.get(b)[0] || keys.get(a)[1] - keys.get(b)[1]);
+}
+function startIntro() {
+  const codes = setCodes().filter(c => DB.flags[c] && !DB.flags[c].shaped);
+  for (const c of codes) if (!intro.colour.has(c)) intro.colour.set(c, averageColour(c));
+  intro.order = colourOrder(codes);
+  intro.on = true;
+  intro.cv = canvas(1, 1);
+  intro.cv.className = "intro";
+  $("#stage").replaceChildren(intro.cv);
+  ensureImgs(intro.order);                // drawn as plain colour until each image is in
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const t0 = performance.now();
+  const frame = now => {
+    if (!intro.on) return;
+    drawIntro(still ? 0 : (now - t0) / 1000);
+    if (!still) intro.raf = requestAnimationFrame(frame);
+  };
+  intro.raf = requestAnimationFrame(frame);
+  if (still) addEventListener("resize", () => intro.on && drawIntro(0));
+}
+function drawIntro(secs) {
+  const ROWS = 5, stage = $("#stage"), cv = intro.cv, order = intro.order;
+  const W = Math.max(stage.clientWidth, 260), maxH = Math.max(220, innerHeight * 0.62);
+  const tw = Math.max(30, Math.min(150, Math.floor(maxH / ROWS * 1.5))), th = Math.round(tw * 2 / 3), H = ROWS * th;
+  const dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    cv.style.width = W + "px"; cv.style.height = H + "px";
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = GAP; ctx.fillRect(0, 0, W, H);
+  // column j holds flags 5j to 5j+4; it starts at the left edge and moves right, the next
+  // column following behind it; the strip loops
+  const cols = Math.ceil(order.length / ROWS), total = cols * tw;
+  const shift = (secs * tw * 0.45) % total;
+  for (let j = 0; j < cols; j++) {
+    let x = ((shift - (j + 1) * tw) % total + total) % total;
+    if (x > W) x -= total;
+    if (x + tw < 0 || x > W) continue;
+    for (let i = 0; i < ROWS; i++) {
+      const c = order[j * ROWS + i];
+      if (!c) continue;
+      if (imgReady.get(fileOf(c))) drawFitted(ctx, c, x, i * th, tw, th);
+      else { ctx.fillStyle = `rgb(${intro.colour.get(c).join(",")})`; ctx.fillRect(x, i * th, tw, th); }
+    }
+  }
+}
+function stopIntro() {
+  if (!intro.on) return;
+  intro.on = false;
+  cancelAnimationFrame(intro.raf);
+}
+
 /* ------------------------------------------------------------------ making a mega flag */
 // At most this many layouts are listed: those at least as alike (core.layoutSimilarity) as a
 // limit chosen for it count as one, and only the better of them is listed
@@ -314,6 +397,7 @@ function setStatus(html) { $("#status").innerHTML = html; }
 
 async function make(timeOverride) {
   if (run && run.pool) run.pool.stop();
+  stopIntro();
   const cfg = searchConfig();
   // pinned flags stay where they are; the search fills the grid around them
   const fixed = pinned().length ? pinned() : null;
@@ -445,7 +529,7 @@ function showTie() {
   me.edited = false;
   show.base = gridOf(me.ties[me.tie]);
   drawStage(show.base, null);
-  $("#actions").hidden = false;
+  $("#actions").hidden = false; $("#hint").hidden = false;
   $("#ties").hidden = n < 2;
   $("#tie-label").textContent = `layout ${me.tie + 1} of ${n}`;
   $("#fill").textContent = "Fill the gaps";
@@ -916,11 +1000,12 @@ function init() {
   $("#filter").addEventListener("input", renderGrid);
   let lastW = innerWidth;
   addEventListener("resize", () => {
-    if (Math.abs(innerWidth - lastW) < 40 || !show.grid) return;
+    if (intro.on || Math.abs(innerWidth - lastW) < 40 || !show.grid) return;
     lastW = innerWidth; drawStage(show.grid, show.filled);
   });
   renderGrid();
-  make(5);              // a first mega flag straight away
+  startIntro();         // the flags slide by until a mega flag is made
+  setStatus("Every flag, in the order of its colours. Press <b>Make a mega flag</b> to tile them so that touching edges match.");
 }
 function fillStarts() {
   const sel = $("#start"), keep = opt.start;
