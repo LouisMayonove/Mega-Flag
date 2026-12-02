@@ -566,16 +566,22 @@ function leaveEdit(keep) {
   }
 }
 /** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
-function fitsAt(x, y) {
-  const g = show.base, adj = adjacency(run.cfg.flag_set, run.cfg.threshold);
-  const used = new Set(g.flat().filter(Boolean));
+/** Every flag that could go at (x, y), best first: { c, min, avg, fits }. min and avg are its
+ *  weakest and average join with the neighbours already there; it fits when every neighbour is
+ *  one it may touch. Flags used elsewhere on the grid are left out; the one in the cell stays. */
+function candidatesAt(x, y) {
+  const g = show.base, adj = adjacency(run.cfg.flag_set, run.cfg.threshold), cur = g[y][x];
+  const used = new Set(g.flat().filter(c => c && c !== cur));
   const nbs = [];
   for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
     const n = g[y + dy] && g[y + dy][x + dx];
-    if (n) nbs.push([s, n]);
+    if (n && !Fictional.isFake(n)) nbs.push([s, n]);
   }
-  return DB.sets[run.cfg.flag_set].filter(c => !used.has(c) && adj[c] && nbs.every(([s, n]) => adj[c][s].includes(n)))
-    .sort((a, b) => name(a).localeCompare(name(b)));
+  return DB.sets[run.cfg.flag_set].filter(c => !used.has(c) && adj[c]).map(c => {
+    const sc = nbs.map(([s, n]) => scoreOf(c, s, n));
+    return { c, min: sc.length ? Math.min(...sc) : 1, avg: sc.length ? sc.reduce((t, v) => t + v, 0) / sc.length : 1,
+             fits: nbs.every(([s, n]) => adj[c][s].includes(n)), scored: sc.length > 0 };
+  }).sort((a, b) => b.fits - a.fits || b.min - a.min || b.avg - a.avg || name(a.c).localeCompare(name(b.c)));
 }
 function openPicker(x, y, ev) {
   const g = show.base, cur = g[y] && g[y][x];
@@ -583,19 +589,26 @@ function openPicker(x, y, ev) {
   hideTip();
   const box = $("#picker");
   const list = h("div", { class: "picker-list" });
-  const fits = fitsAt(x, y);
+  const cands = candidatesAt(x, y), nFit = cands.filter(k => k.fits).length;
   const put = c => {
     g[y][x] = c;
     if (c) show.hand.add(x + "," + y); else show.hand.delete(x + "," + y);
     closePicker(); drawStage(g, null); describe();
   };
+  const button = k => h("button", { type: "button", class: (k.fits ? "" : "nofit ") + (k.c === cur ? "current" : ""),
+    title: name(k.c) + (k.scored ? `: weakest join ${Math.round(k.min * 100)}%, average ${Math.round(k.avg * 100)}%` : "") +
+      (k.fits ? "" : " (below the threshold: its joins will be marked in orange)"),
+    onclick: () => put(k.c) },
+    flagImg(k.c), h("span", null, name(k.c)), k.scored ? h("small", null, `${Math.round(k.min * 100)}%`) : null);
   const fill = q => {
-    const shown = fits.filter(c => !q || name(c).toLowerCase().includes(q.toLowerCase()));
-    list.replaceChildren(...shown.map(c => h("button", { type: "button", title: name(c), onclick: () => put(c) }, flagImg(c), h("span", null, name(c)))));
-    if (!shown.length) list.append(h("p", { class: "empty" }, fits.length ? "No flag with that name fits here." :
-      "No flag fits here: it would have to match all its neighbours."));
+    const shown = cands.filter(k => !q || name(k.c).toLowerCase().includes(q.toLowerCase()));
+    const ok = shown.filter(k => k.fits), rest = shown.filter(k => !k.fits);
+    list.replaceChildren(...ok.map(button));
+    if (!shown.length) list.append(h("p", { class: "empty" }, "No flag with that name."));
+    else if (!ok.length && !q) list.append(h("p", { class: "empty" }, "No unused flag reaches the threshold with all its neighbours here."));
+    if (rest.length) list.append(h("p", { class: "below" }, "Below the threshold (weakest join shown):"), ...rest.map(button));
   };
-  const filter = h("input", { type: "search", placeholder: `Find a flag (${fits.length} fit)…`, oninput: e => fill(e.target.value) });
+  const filter = h("input", { type: "search", placeholder: `Find a flag (${nFit} fit, best first)…`, oninput: e => fill(e.target.value) });
   box.replaceChildren(
     h("div", { class: "picker-head" },
       h("b", null, cur ? name(cur) : `Row ${y + 1}, column ${x + 1}`),

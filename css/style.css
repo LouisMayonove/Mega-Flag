@@ -108,7 +108,12 @@ label { font-size: .8rem; color: var(--text-2); }
 .picker-list button:hover { background: var(--accent-soft); }
 .picker-list img { width: 54px; height: 36px; object-fit: fill; box-shadow: 0 0 0 1px rgba(0, 0, 0, .1); }
 .picker-list span { font-size: .68rem; line-height: 1.15; text-align: center; color: var(--text); }
-.picker .empty { font-size: .85rem; color: var(--text-2); }
+.picker .empty { font-size: .85rem; color: var(--text-2); grid-column: 1 / -1; }
+.picker .below { grid-column: 1 / -1; margin: 6px 0 0; font-size: .78rem; color: var(--text-2); border-top: 1px dashed var(--border); padding-top: 6px; }
+.picker-list small { font-size: .65rem; color: #1d6b3c; }
+.picker-list .nofit small { color: #9a5310; }
+.picker-list .nofit img { opacity: .75; }
+.picker-list .current { background: var(--accent-soft); }
 .watch { display: block; margin: 16px auto 0; max-width: 100%; height: auto; border-radius: 6px; }
 
 .more { margin: 14px auto 0; max-width: 900px; }
