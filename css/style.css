@@ -332,3 +332,8 @@ h3 .reset-link { margin-left: auto; }
 
 .rect-only { display: none !important; }
 .is-rect .rect-only { display: flex !important; }
+
+/* ------------------------------------------------------------- live view of the search */
+.live { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 12px; }
+.live-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+.live-head .seg button { font-size: .8rem; padding: 4px 10px; }

@@ -386,11 +386,37 @@ function MegaFlagCore() {
         return m;
       }));
       this.tcap = this.types.map(g => g.length);
-      this.trace = null;        // array of snapshots when animating
-      this.traceLimit = 0;
+      // live view: {interval (ms between snapshots), delay (ms per step, slow motion),
+      // post(snapshot)} or null; onImprove(score, placements) when a better mega flag
+      // than any known so far is found
+      this.live = null;
+      this.onImprove = null;
     }
 
     defaultStarts() { return this.types.map(g => g[0]); }
+
+    /** Called at every search step when the live view is on: sends a snapshot
+     *  every `interval` ms, or every step (then waits `delay` ms) in slow motion. */
+    _liveTick(build) {
+      const L = this.live;
+      if (L.delay > 0) {
+        L.post(build());
+        const until = Date.now() + L.delay;
+        while (Date.now() < until) { /* slow motion: this runs in a worker */ }
+        return;
+      }
+      if ((++L.n & 31) !== 0) return;
+      const now = Date.now();
+      if (now - L.last < L.interval) return;
+      L.last = now;
+      L.post(build());
+    }
+    _improved(score, placements) {
+      if (this.onImprove && score > this.globalBest()) {
+        this.seqBest = Math.max(this.seqBest, score);
+        this.onImprove(score, placements());
+      }
+    }
 
     // hx^x * hy^y mod p for both primes, x / y may be negative
     _pos(x, y) {
@@ -497,12 +523,12 @@ function MegaFlagCore() {
       let head = 0;                                  // bfs queue head
       let best = { score: 1, placements: this._placements(root.placed) };
       let complete = true, steps = 0;
-      const trace = this.trace;
+      const live = !!this.live;
+      const snap = (node, blocked, n) => () => this._snapFrontier(node, blocked, n, frontier.length - head, seen.size, best.score);
 
       while (dfs ? frontier.length : head < frontier.length) {
         if (cfg.max_states != null && seen.size >= cfg.max_states) { complete = false; break; }
         if (deadline !== null && (steps & 255) === 0 && Date.now() > deadline) { complete = false; break; }
-        if (trace && trace.length >= this.traceLimit) { complete = false; break; }
         steps++;
         let item;
         if (dfs) item = frontier.pop();
@@ -511,7 +537,7 @@ function MegaFlagCore() {
         const node = item.parent ? this._child(item) : item;
         const size = node.size + 1;
         if (cfg.max_flags != null && size > cfg.max_flags) {
-          if (trace) this._traceFrontier(node, null, 0, frontier.length - head, seen.size, best.score);
+          if (live) this._liveTick(snap(node, null, 0));
           continue;
         }
         const blocked = cfg.reuse_flags ? null : node.used;
@@ -538,25 +564,28 @@ function MegaFlagCore() {
             if (seen.has(key)) continue;
             seen.add(key);
             children.push({ parent: node, cell, i, s1, s2 });
-            if (size > best.score) best = { score: size, placements: this._placements(placed, cell, i) };
+            if (size > best.score) {
+              best = { score: size, placements: this._placements(placed, cell, i) };
+              if (live) this._improved(size, () => best.placements);
+            }
           }
         }
         if (dfs) for (let k = children.length - 1; k >= 0; k--) frontier.push(children[k]);
         else for (const c of children) frontier.push(c);
-        if (trace) this._traceFrontier(node, blocked, children.length, frontier.length - head, seen.size, best.score);
+        if (live) this._liveTick(snap(node, blocked, children.length));
       }
       return this._result(best.score, best.placements, start, seen.size, complete);
     }
 
-    _traceFrontier(node, blocked, nChildren, frontierSize, seenSize, bestScore) {
+    _snapFrontier(node, blocked, nChildren, frontierSize, seenSize, bestScore) {
       const placed = [], dead = [], open = [];
       for (const [k, i] of node.placed) {
         if (i === DEAD) dead.push([cellX(k), cellY(k)]);
         else placed.push([cellX(k), cellY(k), this.codes[i]]);
       }
       for (const [k, m] of node.open) open.push([cellX(k), cellY(k), bsCount(m, blocked)]);
-      this.trace.push({ placed, dead, open, size: node.size, children: nChildren,
-                        frontier: frontierSize, states: seenSize, best: bestScore });
+      return { placed, dead, open, size: node.size, children: nChildren,
+               frontier: frontierSize, states: seenSize, best: bestScore };
     }
 
     /* ---------------- branch and bound (bnb) ---------------- */
@@ -593,7 +622,7 @@ function MegaFlagCore() {
       const tmask = this.tmask, tcap = this.tcap, TW = this.TW;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
       const maxStates = cfg.max_states;
-      const trace = this.trace;
+      const live = !!this.live;
 
       const placed = new Map();      // cell -> type
       const open = new Map();        // untried cell -> candidate type mask
@@ -633,13 +662,13 @@ function MegaFlagCore() {
         if (boxRows != null && Math.max(bbox[1], y) - Math.min(bbox[0], y) >= boxRows) return false;
         return true;
       }
-      function snapshot(size, bestScore) {
+      function snap(size, bestScore) {
         const pl = [], ex = [], op = [];
         for (const [k, t] of placed) pl.push([cellX(k), cellY(k), self.types[t][0]]);
         for (const k of excluded) ex.push([cellX(k), cellY(k)]);
         const blocked = reuse ? null : full;
         for (const [k, m] of open) op.push([cellX(k), cellY(k), fits(k) ? bsCount(m, blocked) : 0]);
-        trace.push({ placed: pl, dead: ex, open: op, size, children: 0, frontier: 0, states: nodes, best: bestScore });
+        return { placed: pl, dead: ex, open: op, size, children: 0, frontier: 0, states: nodes, best: bestScore };
       }
 
       const t0 = this.typeOf.get(start);
@@ -649,7 +678,7 @@ function MegaFlagCore() {
       let bestScore = 1, bestPlaced = new Map(placed);
       this._publishBest(1);
       let nodes = 1, stopped = false;
-      if (trace) snapshot(1, 1);
+      if (live) this._liveTick(() => snap(1, 1));
 
       function rec(size) {
         if (cfg.max_flags != null && size >= cfg.max_flags) return;
@@ -692,12 +721,12 @@ function MegaFlagCore() {
             nodes += 1;
             if (size + 1 > bestScore) {
               bestScore = size + 1; bestPlaced = new Map(placed);
+              if (live) self._improved(size + 1, () => self._assign(placed, start));
               self._publishBest(size + 1);
             }
-            if (trace) snapshot(size + 1, bestScore);
+            if (live) self._liveTick(() => snap(size + 1, bestScore));
             if ((maxStates != null && nodes >= maxStates)
-                || (deadline !== null && (nodes & 255) === 0 && Date.now() > deadline)
-                || (trace && trace.length >= self.traceLimit)) {
+                || (deadline !== null && (nodes & 255) === 0 && Date.now() > deadline)) {
               stopped = true;
             } else {
               rec(size + 1);
@@ -777,10 +806,16 @@ function MegaFlagWorkerMain(self) {
         self.postMessage({ type: "ready", key: searchKey });
       } else if (msg.type === "search") {
         search.externalBest = Math.max(search.externalBest, msg.globalBest || 0);
-        if (msg.trace) { search.trace = []; search.traceLimit = msg.trace; }
+        if (msg.live) {
+          const { id, start } = msg;
+          search.live = { interval: msg.live.interval, delay: msg.live.delay, n: 0, last: 0,
+                          post: snap => self.postMessage({ type: "snap", id, start, snap }) };
+          search.onImprove = (score, placements) => self.postMessage({ type: "improve", id, start, score, placements });
+        } else {
+          search.live = null; search.onImprove = null;
+        }
         const res = search.searchFrom(msg.start);
-        self.postMessage({ type: "result", id: msg.id, res, trace: search.trace });
-        search.trace = null;
+        self.postMessage({ type: "result", id: msg.id, res });
       }
     } catch (err) {
       self.postMessage({ type: "error", id: msg.id, message: String(err && err.message || err) });

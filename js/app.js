@@ -1029,7 +1029,7 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
     if (finished) return;
     if (next >= starts.length) return;
     const id = next++;
-    w.postMessage({ type: "search", id, start: starts[id], globalBest, trace: hooks.trace || 0 });
+    w.postMessage({ type: "search", id, start: starts[id], globalBest, live: hooks.live || null });
   };
   const n = Math.max(1, Math.min(nWorkers, starts.length));
   for (let k = 0; k < n; k++) {
@@ -1038,11 +1038,16 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
       const m = e.data;
       if (finished) return;
       if (m.type === "ready") assign(w);
+      else if (m.type === "snap") { hooks.onSnap && hooks.onSnap(k, m); }
+      else if (m.type === "improve") {
+        globalBest = Math.max(globalBest, m.score);
+        hooks.onImprove && hooks.onImprove(m);
+      }
       else if (m.type === "best") { if (m.score > globalBest) { globalBest = m.score; hooks.onBest && hooks.onBest(m.score); } }
       else if (m.type === "result") {
         done++;
         globalBest = Math.max(globalBest, m.res.score);
-        hooks.onResult(m.id, m.res, m.trace);
+        hooks.onResult(m.id, m.res);
         if (done === starts.length) finish(true); else assign(w);
       } else if (m.type === "error") { finished = true; workers.forEach(x => x.terminate()); reject(new Error(m.message)); }
     };
@@ -1156,13 +1161,14 @@ function initSearch() {
   $$("#s-form input").forEach(i => i.addEventListener("input", updateCli));
   $("#s-run").addEventListener("click", runSearch);
   $("#s-stop").addEventListener("click", () => sState.running && sState.running.stop());
-  $("#a-record").addEventListener("click", recordAnimation);
+  $("#l-follow").addEventListener("click", () => { live.pinned = null; liveRedraw(); liveChartRedraw(); });
   $("#s-reset").addEventListener("click", () => {
     sState.mode = "rect"; sState.search = "dfs"; sState.anchor = "free";
     setSeg("s-mode", "rect"); setSeg("s-search", "dfs"); setSeg("s-anchor", "free");
     syncModeFields(true);
     $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
     $("#s-reuse").checked = false; $("#s-prune").checked = true; $("#s-group").checked = true;
+    $("#s-live").checked = true; $("#s-slow").value = "0";
     $("#s-workers").value = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2));
     updateCli();
   });
@@ -1241,8 +1247,6 @@ function renderPipe() {
 function renderSearchSide() {
   renderPipe();
   updateCli();
-  const sel = $("#a-start");
-  if (!sel.value) sel.value = state.selected;
   if (sState.results.length) drawStartChart();
 }
 
@@ -1260,7 +1264,7 @@ async function runSearch() {
   sState.meta = { set: state.set, strictness: state.strictness, tolerance: state.tolerance, allowSelf: state.allowSelf, custom: !!state.custom };
   $("#s-run").disabled = true; $("#s-stop").disabled = false;
   const t0 = performance.now();
-  let done = 0, live = 0;
+  let done = 0, liveBest = 0;
   const bar = $("#s-progress").firstElementChild;
   const workers = Math.min(cfg.workers, starts.length);
   let over = false;
@@ -1269,12 +1273,18 @@ async function runSearch() {
     bar.style.width = (done / starts.length * 100) + "%";
     const best = bestResult();
     searchStatus(`${done}/${starts.length} start flags · ${workers} worker${workers > 1 ? "s" : ""} · ${((performance.now() - t0) / 1000).toFixed(1)} s` +
-      (best ? ` · best so far: ${best.score} flags (from ${best.start})` : live ? ` · best so far: ${live} flags` : ""));
+      (liveBest > (best ? best.score : 0) ? ` · best so far: ${liveBest} flags` : best ? ` · best so far: ${best.score} flags (from ${best.start})` : ""));
     drawStartChart();
   });
+  const liveOn = $("#s-live").checked;
+  const slow = +$("#s-slow").value || 0;
+  if (liveOn) liveStart(cfg, workers); else $("#l-wrap").hidden = true;
   const run = runPool(workers, cfg, adj, starts, {
+    live: liveOn ? { interval: 100, delay: slow } : null,
+    onSnap: liveOn ? liveOnSnap : null,
+    onImprove: m => { liveBest = Math.max(liveBest, m.score); if (liveOn) liveOnImprove(m); redraw(); },
     onResult: (id, res) => { sState.results[id] = res; done++; redraw(); },
-    onBest: sc => { live = Math.max(live, sc); redraw(); },
+    onBest: sc => { liveBest = Math.max(liveBest, sc); redraw(); },
   });
   sState.running = run;
   let ok;
@@ -1282,13 +1292,19 @@ async function runSearch() {
   catch (e) { searchStatus("Error: " + e.message); ok = null; }
   over = true;
   sState.running = null;
+  if (liveOn) liveEnd();
+  $("#s-result-title").textContent = "Result";
   $("#s-run").disabled = false; $("#s-stop").disabled = true;
   bar.style.width = (done / starts.length * 100) + "%";
   drawStartChart();
   if (ok === null) return;
   const best = bestResult();
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
-  if (!best) { searchStatus(`Stopped after ${secs} s before any start flag finished.`); return; }
+  if (!best) {
+    searchStatus(`Stopped after ${secs} s before any start flag finished.`);
+    if (liveOn && live.best) { $("#s-result-title").textContent = "Best mega flag found before stopping"; mountLiveBest("stopped early"); }
+    return;
+  }
   const allComplete = sState.results.every(r => r && r.complete);
   searchStatus(`${ok ? "Done" : "Stopped"}: ${done}/${starts.length} start flags in ${secs} s. Biggest mega flag: ${best.score} flags, ` +
     `${best.rows}×${best.cols}, start ${best.start}${ok && allComplete ? " (exhaustive)" : " (capped search)"}.`);
@@ -1342,104 +1358,139 @@ function showStartResult(i) {
   });
 }
 
-/* ---------------- animation ---------------- */
-const anim = { trace: null, i: 0, playing: false, chart: null, view: null, last: 0, acc: 0 };
-async function recordAnimation() {
-  const cfg = getCfg();
-  const adj = setAdj();
-  const start = $("#a-start").value || state.selected;
-  if (!adj[start]) { $("#a-view").hidden = true; return; }
-  const steps = Math.max(10, Math.min(20000, numOrNull($("#a-steps").value) || 1500));
-  cfg.starts = [start];
-  const btn = $("#a-record");
-  btn.disabled = true; btn.textContent = "Recording…";
-  stopAnim();
-  let trace = null, res = null;
-  try {
-    const run = runPool(1, cfg, adj, [start], { trace: steps, onResult: (id, r, t) => { res = r; trace = t; } });
-    await run.promise;
-  } catch (e) {
-    btn.disabled = false; btn.textContent = "● Record";
-    $("#a-stats").textContent = "Error: " + e.message; $("#a-view").hidden = false; return;
-  }
-  btn.disabled = false; btn.textContent = "● Record";
-  if (!trace || !trace.length) return;
-  // viewport over every step
-  let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-  const fixedFrame = cfg.mode === "rect" && cfg.rect_anchor === "corner";
-  if (fixedFrame) { x1 = (cfg.max_cols || 5) - 1; y1 = (cfg.max_rows || 5) - 1; }
-  else for (const t of trace) for (const arr of [t.placed, t.open, t.dead]) for (const [x, y] of arr) {
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-  }
-  const codes = new Set();
-  for (const t of trace) for (const p of t.placed) codes.add(p[2]);
-  await ensureImgs([...codes]);
-  anim.trace = trace; anim.i = 0; anim.cfg = cfg; anim.res = res;
-  anim.view = { x0, y0, cols: x1 - x0 + 1, rows: y1 - y0 + 1 };
-  $("#a-view").hidden = false;
-  const scrub = $("#a-scrub");
-  scrub.max = trace.length - 1; scrub.value = 0;
-  anim.chart = lineChart($("#a-chart"), [
-    { name: "flags in the current state", color: "#257de0", values: trace.map(t => t.size) },
-    { name: "best so far", color: "#f47230", values: trace.map(t => t.best) },
-  ], {
-    height: 170,
-    tip: i => `<b>step ${fmt(i + 1)}</b><br>flags placed: ${trace[i].size}<br>best so far: ${trace[i].best}`,
-    onClick: i => { anim.i = i; drawAnimFrame(); },
-  });
-  drawAnimFrame();
+/* ---------------- live view of the running search ---------------- */
+const live = { workers: [], focus: 0, view: null, cfg: null, best: null, pinned: null, running: false, globalBest: 0 };
+const LIVE_HISTORY = 2000;
+
+/** Area of the grid to draw. Rect: the whole region the search may use. Center: grows with what is seen. */
+function liveInitialView(cfg) {
+  const R = cfg.max_rows || 5, C = cfg.max_cols || 5;
+  if (cfg.mode === "rect" && cfg.rect_anchor === "corner") return { x0: 0, y0: 0, x1: C - 1, y1: R - 1, fixed: true };
+  if (cfg.mode === "rect") return { x0: -(C - 1), y0: 0, x1: C - 1, y1: R - 1, fixed: true };
+  return { x0: -2, y0: -2, x1: 2, y1: 2, fixed: false };
 }
-function initAnimControls() {
-  const go = i => { anim.i = Math.max(0, Math.min(anim.trace.length - 1, i)); drawAnimFrame(); };
-  $("#a-first").addEventListener("click", () => go(0));
-  $("#a-last").addEventListener("click", () => go(1e9));
-  $("#a-back").addEventListener("click", () => { pauseAnim(); go(anim.i - 1); });
-  $("#a-fwd").addEventListener("click", () => { pauseAnim(); go(anim.i + 1); });
-  $("#a-scrub").addEventListener("input", e => go(+e.target.value));
-  $("#a-play").addEventListener("click", () => anim.playing ? pauseAnim() : playAnim());
-  const sp = $("#a-speed");
-  const upd = () => { $("#a-speed-v").textContent = `${animSpeed()} steps/s`; };
-  sp.addEventListener("input", upd); upd();
+function liveStart(cfg, nWorkers) {
+  Object.assign(live, { cfg, view: liveInitialView(cfg), best: null, pinned: null, running: true, focus: 0, globalBest: 0,
+    workers: Array.from({ length: nWorkers }, () => ({ start: null, snap: null, prev: null, history: [] })) });
+  $("#l-wrap").hidden = false;
+  $("#s-result-title").textContent = "Best mega flag so far (live)";
+  $("#s-result").classList.add("muted");
+  $("#s-result").textContent = "Waiting for the first result…";
+  const seg = $("#l-workers");
+  seg.innerHTML = "";
+  for (let k = 0; k < nWorkers; k++) {
+    seg.append(h("button", { "data-k": k, class: k === 0 ? "on" : null, onclick: () => {
+      live.focus = k; live.pinned = null;
+      $$("#l-workers button").forEach(b => b.classList.toggle("on", +b.dataset.k === k));
+      liveRedraw(); liveChartRedraw();
+    } }, `worker ${k + 1}`));
+  }
+  liveRedraw(); liveChartRedraw();
 }
-const animSpeed = () => Math.round(10 ** (+$("#a-speed").value / 100 * 3));
-function playAnim() {
-  if (!anim.trace) return;
-  if (anim.i >= anim.trace.length - 1) anim.i = 0;
-  anim.playing = true; $("#a-play").textContent = "⏸"; anim.last = performance.now(); anim.acc = 0;
-  const tick = now => {
-    if (!anim.playing) return;
-    anim.acc += (now - anim.last) / 1000 * animSpeed(); anim.last = now;
-    const k = Math.floor(anim.acc);
-    if (k > 0) {
-      anim.acc -= k;
-      anim.i = Math.min(anim.trace.length - 1, anim.i + k);
-      drawAnimFrame();
-      if (anim.i >= anim.trace.length - 1) { pauseAnim(); return; }
+function liveOnSnap(k, m) {
+  const w = live.workers[k];
+  if (!w) return;
+  if (w.start !== m.start) { w.start = m.start; w.prev = null; } else w.prev = w.snap;
+  m.snap.start = m.start;
+  m.snap.globalBest = Math.max(live.globalBest, m.snap.best);
+  w.snap = m.snap;
+  w.history.push(m.snap);
+  if (w.history.length > LIVE_HISTORY) w.history.splice(0, LIVE_HISTORY / 4);
+  if (!live.view.fixed) {
+    const v = live.view;
+    for (const arr of [m.snap.placed, m.snap.open, m.snap.dead]) for (const [x, y] of arr) {
+      if (x < v.x0) v.x0 = x; if (x > v.x1) v.x1 = x; if (y < v.y0) v.y0 = y; if (y > v.y1) v.y1 = y;
     }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  }
+  liveRedraw();
+  liveChartRedraw();
 }
-function pauseAnim() { anim.playing = false; $("#a-play").textContent = "▶"; }
-function stopAnim() { pauseAnim(); }
-function drawAnimFrame() {
-  const t = anim.trace[anim.i], prev = anim.i > 0 ? anim.trace[anim.i - 1] : null, v = anim.view;
-  const stage = $("#a-canvas").parentElement;
+function liveOnImprove(m) {
+  live.globalBest = Math.max(live.globalBest, m.score);
+  if (live.best && live.best.score >= m.score) return;
+  live.best = m;
+  liveBestRedraw();
+}
+const liveBestRedraw = rafThrottle(() => { if (live.running) mountLiveBest("search still running"); });
+function mountLiveBest(status) {
+  const b = live.best;
+  if (!b) return;
+  const cfg = live.cfg;
+  let rows, cols;
+  if (cfg.mode === "rect") { rows = cfg.max_rows; cols = cfg.max_cols; }
+  else { rows = Math.max(...b.placements.map(p => p[1])) + 1; cols = Math.max(...b.placements.map(p => p[0])) + 1; }
+  mountResult($("#s-result"), {
+    grid: core.toGrid({ rows, cols, placements: b.placements }), strictness: sState.meta.strictness,
+    info: [["start", `${name(b.start)} (${b.start})`], ["status", status]],
+  });
+}
+const liveRedraw = rafThrottle(() => {
+  const w = live.workers[live.focus];
+  if (!w) return;
+  let snap = w.snap, prev = w.prev, label = "";
+  if (live.pinned != null && w.history[live.pinned]) {
+    snap = w.history[live.pinned]; prev = w.history[live.pinned - 1] || null;
+    label = `showing an earlier step (${fmt(live.pinned + 1)} of ${fmt(w.history.length)} recorded)`;
+  }
+  $("#l-follow").hidden = live.pinned == null || !live.running;
+  $$("#l-workers button").forEach((b, k) => {
+    const st = live.workers[k] && live.workers[k].start;
+    b.textContent = `worker ${k + 1}${st ? " · " + st : ""}`;
+  });
+  if (!snap) { $("#l-stats").textContent = "Starting…"; return; }
+  drawLiveFrame(snap, prev);
+  const cfg = live.cfg;
+  const stats = [["start flag", `${name(snap.start)} (${snap.start})`], ["flags placed", snap.size], ["open cells", snap.open.length],
+    ["ruled out", snap.dead.length], cfg.search === "bnb" ? null : ["frontier", fmt(snap.frontier)],
+    [cfg.search === "bnb" ? "nodes" : "states seen", fmt(snap.states)], ["best from this start", snap.best]].filter(Boolean);
+  $("#l-stats").innerHTML = stats.map(([k, val]) => `<span>${k}: <b>${esc(val)}</b></span>`).join("") +
+    (label ? `<span class="muted">${label}</span>` : "");
+});
+let liveChart = null, liveChartAt = 0;
+const liveChartRedraw = rafThrottle(() => {
+  const now = performance.now();
+  if (live.running && now - liveChartAt < 400) { setTimeout(liveChartRedraw, 400); return; }
+  liveChartAt = now;
+  const w = live.workers[live.focus];
+  if (!w || !w.history.length) { $("#l-chart").innerHTML = ""; liveChart = null; return; }
+  const hist = w.history;
+  liveChart = lineChart($("#l-chart"), [
+    { name: "flags in the state shown", color: "#257de0", values: hist.map(s => s.size) },
+    { name: "best so far, all start flags", color: "#f47230", values: hist.map(s => s.globalBest) },
+  ], {
+    height: 150,
+    tip: i => `<b>${hist[i].start}</b> · snapshot ${fmt(i + 1)}<br>flags placed: ${hist[i].size}<br>best so far: ${hist[i].globalBest}<br><span class="tt-muted">click to show this step</span>`,
+    onClick: i => { live.pinned = i; liveRedraw(); },
+  });
+  liveChart.setMarker(live.pinned != null ? live.pinned : hist.length - 1);
+});
+function liveEnd() {
+  live.running = false;
+  $("#l-follow").hidden = true;
+  liveRedraw(); liveChartRedraw();
+}
+function drawLiveFrame(t, prev) {
+  const v = live.view, cfg = live.cfg;
+  const cols = v.x1 - v.x0 + 1, rows = v.y1 - v.y0 + 1;
+  const cv = $("#l-canvas"), stage = cv.parentElement;
   const avail = Math.max(stage.clientWidth - 24, 240);
-  const tw = Math.max(18, Math.min(120, Math.floor(avail / v.cols))), th = Math.round(tw * 2 / 3);
-  const dpr = devicePixelRatio || 1;
-  const cv = $("#a-canvas");
-  const W = v.cols * tw, H = v.rows * th;
+  const tw = Math.max(14, Math.min(110, Math.floor(avail / cols))), th = Math.round(tw * 2 / 3);
+  const dpr = devicePixelRatio || 1, W = cols * tw, H = rows * th;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + "px";
   }
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = "#f8f9fb"; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = "#e1e4ea"; ctx.lineWidth = 1;
-  for (let x = 0; x <= v.cols; x++) { ctx.beginPath(); ctx.moveTo(x * tw + 0.5, 0); ctx.lineTo(x * tw + 0.5, H); ctx.stroke(); }
-  for (let y = 0; y <= v.rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + 0.5); ctx.lineTo(W, y * th + 0.5); ctx.stroke(); }
   const px = x => (x - v.x0) * tw, py = y => (y - v.y0) * th;
+  // free rect: row 0 left of the start flag is outside the search
+  if (cfg.mode === "rect" && cfg.rect_anchor !== "corner") {
+    ctx.fillStyle = "#eceef2";
+    ctx.fillRect(px(v.x0), py(0), (0 - v.x0) * tw, th);
+  }
+  ctx.strokeStyle = "#e1e4ea"; ctx.lineWidth = 1;
+  for (let x = 0; x <= cols; x++) { ctx.beginPath(); ctx.moveTo(x * tw + 0.5, 0); ctx.lineTo(x * tw + 0.5, H); ctx.stroke(); }
+  for (let y = 0; y <= rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + 0.5); ctx.lineTo(W, y * th + 0.5); ctx.stroke(); }
   for (const [x, y] of t.dead) {
     ctx.fillStyle = "#c9ccd3"; ctx.fillRect(px(x) + 1, py(y) + 1, tw - 1, th - 1);
     ctx.strokeStyle = "#8a909b"; ctx.beginPath();
@@ -1453,10 +1504,13 @@ function drawAnimFrame() {
     ctx.setLineDash([3, 3]); ctx.strokeStyle = "#257de0"; ctx.strokeRect(px(x) + 2.5, py(y) + 2.5, tw - 4, th - 4); ctx.setLineDash([]);
     ctx.fillStyle = "#134a8a"; ctx.fillText(n, px(x) + tw / 2, py(y) + th / 2);
   }
+  // flag images arrive asynchronously: draw what is loaded, redraw when the rest is
+  const missing = t.placed.map(p => p[2]).filter(c => !imgReady.has(fileOf(c)));
+  if (missing.length) ensureImgs(missing).then(liveRedraw);
+  for (const [x, y, c] of t.placed) drawFlag(ctx, c, "original", px(x) + 1, py(y) + 1, tw - 1, th - 1, cfg.strictness);
   const prevSet = new Set(prev ? prev.placed.map(p => p[0] + "," + p[1] + "," + p[2]) : []);
-  for (const [x, y, c] of t.placed) drawFlag(ctx, c, "original", px(x) + 1, py(y) + 1, tw - 1, th - 1, anim.cfg.strictness);
   for (const [x, y, c] of t.placed) {
-    if (!prevSet.has(x + "," + y + "," + c) && prev) {
+    if (prev && !prevSet.has(x + "," + y + "," + c)) {
       ctx.strokeStyle = "#f47230"; ctx.lineWidth = 3; ctx.strokeRect(px(x) + 2, py(y) + 2, tw - 3, th - 3); ctx.lineWidth = 1;
     }
     if (x === 0 && y === 0) {
@@ -1464,27 +1518,19 @@ function drawAnimFrame() {
       ctx.fillStyle = "#fff"; ctx.font = "600 10px system-ui"; ctx.fillText("S", px(x) + 9, py(y) + 9);
     }
   }
-  if (anim.cfg.mode === "rect" && anim.cfg.rect_anchor === "corner") { ctx.strokeStyle = "#14213d"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, W - 2, H - 2); ctx.lineWidth = 1; }
-  // hover names
+  if (cfg.mode === "rect" && cfg.rect_anchor === "corner") { ctx.strokeStyle = "#14213d"; ctx.lineWidth = 2; ctx.strokeRect(1, 1, W - 2, H - 2); ctx.lineWidth = 1; }
   cv.onmousemove = ev => {
     const r = cv.getBoundingClientRect();
-    const x = Math.floor((ev.clientX - r.left) / r.width * v.cols) + v.x0, y = Math.floor((ev.clientY - r.top) / r.height * v.rows) + v.y0;
+    const x = Math.floor((ev.clientX - r.left) / r.width * cols) + v.x0, y = Math.floor((ev.clientY - r.top) / r.height * rows) + v.y0;
     const p = t.placed.find(q => q[0] === x && q[1] === y);
     const o = t.open.find(q => q[0] === x && q[1] === y);
     const d = t.dead.find(q => q[0] === x && q[1] === y);
-    if (p) showTip(`<b>${esc(name(p[2]))}</b> (${p[2]})${anim.cfg.search === "bnb" && anim.cfg.group_flags ? '<br><span class="tt-muted">stands for its group of interchangeable flags</span>' : ""}`, ev);
+    if (p) showTip(`<b>${esc(name(p[2]))}</b> (${p[2]})${x === 0 && y === 0 ? "<br>start flag" : ""}${cfg.search === "bnb" && cfg.group_flags ? '<br><span class="tt-muted">stands for its group of interchangeable flags</span>' : ""}`, ev);
     else if (o) showTip(`open cell: <b>${o[2]}</b> candidate flag${o[2] === 1 ? "" : "s"} match every placed neighbour`, ev);
-    else if (d) showTip("ruled out: no flag can ever go here in this branch", ev);
+    else if (d) showTip("ruled out: no flag can go here in this branch", ev);
     else hideTip();
   };
   cv.onmouseleave = hideTip;
-  $("#a-scrub").value = anim.i;
-  const frontierLabel = anim.cfg.search === "bnb" ? null : ["frontier", fmt(t.frontier)];
-  const stats = [["step", `${fmt(anim.i + 1)} / ${fmt(anim.trace.length)}`], ["flags placed", t.size], ["open cells", t.open.length],
-    ["ruled out", t.dead.length], frontierLabel, [anim.cfg.search === "bnb" ? "nodes" : "states seen", fmt(t.states)], ["best so far", t.best]].filter(Boolean);
-  $("#a-stats").innerHTML = stats.map(([k, val]) => `<span>${k}: <b>${val}</b></span>`).join("") +
-    (anim.i === anim.trace.length - 1 && anim.res ? `<span class="muted">recording ended (${anim.res.complete ? "search finished" : "step limit reached"})</span>` : "");
-  if (anim.chart) anim.chart.setMarker(anim.i);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1560,7 +1606,6 @@ initFlags();
 initColours();
 initMatching();
 initSearch();
-initAnimControls();
 if (location.protocol === "file:") {
   // pixels cannot be read from file:// images in most browsers: find out early
   loadImg(state.selected).catch(() => null);

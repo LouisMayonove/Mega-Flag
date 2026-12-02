@@ -231,6 +231,17 @@
           <label class="check bnb-only"><input type="checkbox" id="s-prune" checked> prune with the upper bound</label>
           <label class="check bnb-only"><input type="checkbox" id="s-group" checked> group interchangeable flags</label>
           <div class="field"><span>Workers</span><input type="number" id="s-workers" min="1" max="64"><small>parallel Web Workers</small></div>
+          <div class="field"><span>Live view</span>
+            <label class="check"><input type="checkbox" id="s-live" checked> show the search while it runs</label>
+            <label class="slider-row">Slow motion
+              <select id="s-slow">
+                <option value="0">off (full speed)</option>
+                <option value="5">5 ms per step</option>
+                <option value="30">30 ms per step</option>
+                <option value="150">150 ms per step</option>
+                <option value="600">600 ms per step</option>
+              </select></label>
+            <small>In slow motion every step is shown. Use 1 worker and a single start flag to follow one search from the start.</small></div>
         </div>
         <div class="btn-row">
           <button class="btn primary" id="s-run">▶ Run search</button>
@@ -245,36 +256,22 @@
         <h3>Progress</h3>
         <div class="progress" id="s-progress"><div></div></div>
         <p id="s-status" class="muted">Choose your settings and press Run.</p>
+        <div id="l-wrap" class="live" hidden>
+          <div class="live-head">
+            <div class="seg" id="l-workers"></div>
+            <button class="btn" id="l-follow" hidden>↻ Back to live</button>
+            <span class="muted small">Placed flags (<b>S</b> = start flag, orange = just placed), <span class="key open"></span> open cells with their number of candidate flags, <span class="key dead"></span> cells ruled out.</span>
+          </div>
+          <div class="anim-stage"><canvas id="l-canvas"></canvas></div>
+          <div id="l-stats" class="anim-stats"></div>
+          <div id="l-chart" class="chart"></div>
+        </div>
         <h4 class="chart-title">Best score from each start flag <span class="muted small">(click a bar to show its mega flag)</span></h4>
         <div id="s-chart" class="chart"></div>
       </div>
       <div class="card">
-        <h3>Result</h3>
+        <h3 id="s-result-title">Result</h3>
         <div id="s-result" class="result-view muted">No result yet.</div>
-      </div>
-      <div class="card">
-        <h3>Watch the search</h3>
-        <p class="muted small">Records the first steps of the search from one start flag with the settings on the left, then plays them back.
-          Placed flags, <span class="key open"></span> open cells with their number of candidate flags, and <span class="key dead"></span> cells ruled out.</p>
-        <div class="toolbar">
-          <label>Start <select id="a-start" class="flag-select"></select></label>
-          <label>Steps to record <input type="number" id="a-steps" min="10" max="20000" value="1500"></label>
-          <button class="btn primary" id="a-record">● Record</button>
-        </div>
-        <div id="a-view" class="anim" hidden>
-          <div class="anim-stage"><canvas id="a-canvas"></canvas></div>
-          <div class="anim-controls">
-            <button class="btn icon" id="a-first" title="First step">⏮</button>
-            <button class="btn icon" id="a-back" title="Step back">◀</button>
-            <button class="btn icon primary" id="a-play" title="Play / pause">▶</button>
-            <button class="btn icon" id="a-fwd" title="Step forward">▶|</button>
-            <button class="btn icon" id="a-last" title="Last step">⏭</button>
-            <input type="range" id="a-scrub" min="0" max="0" value="0" class="grow">
-            <label class="slider-row small">Speed <input type="range" id="a-speed" min="0" max="100" value="45"><output id="a-speed-v"></output></label>
-          </div>
-          <div id="a-stats" class="anim-stats"></div>
-          <div id="a-chart" class="chart"></div>
-        </div>
       </div>
     </div>
   </div>
