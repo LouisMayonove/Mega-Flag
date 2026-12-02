@@ -917,6 +917,90 @@ function MegaFlagCore() {
     }
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Rough matches, so that every flag has neighbours                  */
+  /* ---------------------------------------------------------------- */
+  /** Share of the common length where two edges have the same colour. */
+  function edgeAgreement(a, b) {
+    if (!a || !b) return 0;
+    const end = Math.min(a[a.length - 1][2], b[b.length - 1][2]);
+    let same = 0;
+    for (const [ca, a0, a1] of a) for (const [cb, b0, b1] of b)
+      if (ca === cb) same += Math.max(0, Math.min(a1, b1, end) - Math.max(a0, b0));
+    return same / end;
+  }
+  /** An edge without its short end runs (thin colours in the corners, like South Africa's green). */
+  function trimCorners(runs, max) {
+    if (!runs || runs.length < 3) return runs;
+    let i = 0, j = runs.length;
+    if (runs[0][2] - runs[0][1] <= max) i++;
+    if (runs[j - 1][2] - runs[j - 1][1] <= max) j--;
+    if (j - i < 1 || (i === 0 && j === runs.length)) return runs;
+    const out = runs.slice(i, j).map(r => r.slice());
+    out[0][1] = 0;
+    out[out.length - 1][2] = runs[runs.length - 1][2];
+    return out;
+  }
+  /** A flag whose every side alternates between the same two colours (the chequered flag). */
+  function isChequered(e) {
+    const cols = new Set();
+    for (const s of SIDES) {
+      if (!e[s] || e[s].length < 4) return false;
+      for (const r of e[s]) cols.add(r[0]);
+    }
+    return cols.size === 2;
+  }
+  const ROUGH = { corner: 0.17, tol: 0.12, from: 0.9, to: 0.5, step: 0.05 };
+  /**
+   * Add rough matches to adj (already restricted to `codes`), in both directions, so that no flag
+   * is left without a neighbour. Returns the rough pairs as a Set of "a side b" and, per flag
+   * that needed them, how rough they are.
+   *  - A chequered side goes with a plain side of either of its colours.
+   *  - A flag with no neighbour at all first gets the sides that match once the short runs in
+   *    the corners of either side are ignored and colour changes may be further apart; if there are none, the
+   *    sides that have the same colour on the largest share of their length (90%, then 85%, ...
+   *    down to 50%).
+   */
+  function addRoughMatches(adj, codes, edgesOf) {
+    const rough = new Set(), why = {};
+    const add = (a, s, b) => {
+      if (adj[a][s].includes(b)) return;
+      adj[a][s].push(b); adj[b][OPPOSITE[s]].push(a);
+      rough.add(`${a} ${s} ${b}`); rough.add(`${b} ${OPPOSITE[s]} ${a}`);
+    };
+    for (const a of codes) {
+      const ea = edgesOf(a);
+      if (!isChequered(ea)) continue;
+      for (const s of SIDES) {
+        const cols = new Set(ea[s].map(r => r[0]));
+        for (const b of codes) {
+          const eb = edgesOf(b)[OPPOSITE[s]];
+          if (b !== a && eb && eb.length === 1 && cols.has(eb[0][0])) add(a, s, b);
+        }
+      }
+      why[a] = "chequered";
+    }
+    const lonely = codes.filter(c => SIDES.every(s => adj[c][s].every(o => o === c)));
+    for (const a of lonely) {
+      const ea = edgesOf(a);
+      let found = [];
+      for (const s of SIDES) for (const b of codes) {
+        const eb = edgesOf(b)[OPPOSITE[s]];
+        if (b === a || !ea[s] || !eb) continue;
+        const ta = trimCorners(ea[s], ROUGH.corner), tb = trimCorners(eb, ROUGH.corner);
+        if ([[ea[s], eb], [ta, eb], [ea[s], tb], [ta, tb]].some(([x, y]) => edgesMatch(x, y, ROUGH.tol))) found.push([s, b]);
+      }
+      if (found.length) why[a] = "corners";
+      for (let th = ROUGH.from; !found.length && th >= ROUGH.to - 1e-9; th -= ROUGH.step) {
+        for (const s of SIDES) for (const b of codes)
+          if (b !== a && edgeAgreement(ea[s], edgesOf(b)[OPPOSITE[s]]) >= th) found.push([s, b]);
+        if (found.length) why[a] = Math.round(th * 100);
+      }
+      for (const [s, b] of found) add(a, s, b);
+    }
+    return { rough, why };
+  }
+
   function restrict(adj, members) {
     const out = {};
     for (const c of Object.keys(adj)) {
@@ -937,7 +1021,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, addRoughMatches, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

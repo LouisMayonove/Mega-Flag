@@ -87,16 +87,21 @@ const Fictional = MegaFlagFictional(core, PAL, {
 });
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 
-const adjCache = new Map();
+const adjCache = new Map(), roughCache = new Map();
 function adjacency(level = opt.strictness, set = opt.set) {
   const key = level + "|" + set;
   if (!adjCache.has(key)) {
     const fullKey = level;
     if (!adjCache.has(fullKey)) adjCache.set(fullKey, core.buildAdjacency(ALL_CODES, c => edgesOf(c, level), TOLERANCE, true));
-    adjCache.set(key, core.restrict(adjCache.get(fullKey), new Set(DB.sets[set])));
+    const adj = core.restrict(adjCache.get(fullKey), new Set(DB.sets[set]));
+    // flags that match nothing get rough matches, so that every flag can be used
+    roughCache.set(key, core.addRoughMatches(adj, Object.keys(adj), c => edgesOf(c, level)));
+    adjCache.set(key, adj);
   }
   return adjCache.get(key);
 }
+/** rough matches of the current settings: { rough: Set("a side b"), why: {code: reason} } */
+function roughMatches(level = opt.strictness, set = opt.set) { adjacency(level, set); return roughCache.get(level + "|" + set); }
 
 /* ------------------------------------------------------------------ images */
 const imgPromises = new Map(), imgReady = new Map();
@@ -654,15 +659,23 @@ async function selectFlag(c) {
   await ensureImgs([c]);
   const simp = canvas(300, 200);
   drawFlag(simp.getContext("2d"), c, "simplified", 0, 0, 300, 200);
+  const { rough, why } = roughMatches();
   const side = s => {
-    const list = [...new Set(adj[c][s])].sort((a, b) => name(a).localeCompare(name(b)));
+    const list = [...new Set(adj[c][s])].filter(o => o !== c).sort((a, b) => name(a).localeCompare(name(b)));
+    const isRough = o => rough.has(`${c} ${s} ${o}`);
+    const nRough = list.filter(isRough).length;
     return h("div", { class: "side" },
-      h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` : "nothing fits")),
-      h("div", { class: "minis" }, list.map(o => h("button", { class: "mini", type: "button", title: name(o), onclick: () => selectFlag(o) }, flagImg(o)))));
+      h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` +
+        (nRough ? nRough === list.length ? ", roughly" : `, ${nRough} roughly` : "") : "nothing fits")),
+      h("div", { class: "minis" }, list.map(o => h("button", { class: "mini" + (isRough(o) ? " rough" : ""), type: "button",
+        title: name(o) + (isRough(o) ? " (rough match)" : ""), onclick: () => selectFlag(o) }, flagImg(o)))));
   };
+  const reason = why[c] === "chequered" ? "Its chequered sides also go with plain sides of either colour (dashed)."
+    : why[c] === "corners" ? "No flag matches it exactly, so it goes with flags that match once the thin colours in the corners are ignored (dashed)."
+    : why[c] ? `No flag matches it exactly, so it goes with flags whose touching side has the same colour on at least ${why[c]}% of its length (dashed).` : "";
   box.replaceChildren(
     h("div", { class: "detail-head" },
-      h("div", null, h("h3", null, name(c)), h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
+      h("div", null, h("h3", null, name(c)), reason ? h("p", { class: "small muted" }, reason) : null, h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
       h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
         h("figcaption", null, Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 ? "the flag" : "the real flag")),
       ...(Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 || DB.flags[c].shaped ? [] :

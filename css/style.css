@@ -162,6 +162,7 @@ h2 { font-size: 1.3rem; }
 .minis { display: flex; flex-wrap: wrap; gap: 4px; }
 .mini { padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; }
 .mini img { width: 36px; height: 24px; object-fit: fill; box-shadow: 0 0 0 1px rgba(0, 0, 0, .1); }
+.mini.rough img { outline: 2px dashed #c77a1a; outline-offset: 1px; }
 .mini:hover img { box-shadow: 0 0 0 2px var(--accent); }
 
 /* ---------------------------------------------------------------- how it works */
