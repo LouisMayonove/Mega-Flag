@@ -445,11 +445,14 @@ function MegaFlagCore() {
       this.seqBest = 0;
       this.externalBest = 0;     // best found by other workers (bnb pruning)
       this.onBest = null;
+      // rough matches ("a side b"): the search tries exact ones first and keeps, among mega flags
+      // with as many flags, the one with the fewest rough joins
+      this.rough = new Set(cfg.rough || []);
       // interchangeable flags (bnb): identical neighbour lists on every side
       if (cfg.search === "bnb" && cfg.group_flags) {
         const groups = new Map();
         for (const c of this.codes) {
-          const sig = SIDES.map(s => [...new Set(adj[c][s])].sort().join(",")).join("|");
+          const sig = SIDES.map(s => [...new Set(adj[c][s])].map(o => this.rough.has(`${c} ${s} ${o}`) ? "~" + o : o).sort().join(",")).join("|");
           if (!groups.has(sig)) groups.set(sig, []);
           groups.get(sig).push(c);
         }
@@ -482,6 +485,15 @@ function MegaFlagCore() {
         return m;
       }));
       this.tcap = types.map(g => g.length);
+      // per type and side, the neighbour types it only roughly matches
+      this.rmask = this.rough.size ? types.map(g => SIDES.map(s => {
+        const m = new Uint32Array(this.TW);
+        for (const o of this.adj[g[0]][s]) {
+          const t = this.typeOf.get(o);
+          if (t !== undefined && this.rough.has(`${g[0]} ${s} ${o}`)) m[t >> 5] |= 1 << (t & 31);
+        }
+        return m;
+      })) : null;
     }
 
     /** Called at every search step when the live view is on: sends a snapshot
@@ -557,8 +569,11 @@ function MegaFlagCore() {
       return {
         list,
         reset() { list.length = 0; cells.length = 0; },
-        add(pl) {
-          if (list.length >= ALT_CAP) return;
+        add(pl, better) {
+          if (list.length >= ALT_CAP) {
+            if (!better) return;
+            list.pop(); cells.pop();       // make room for a layout with fewer rough joins
+          }
           const m = layoutCells(pl);
           if (cells.some(o => nearSame(o, m))) return;
           cells.push(m); list.push(pl);
@@ -752,7 +767,7 @@ function MegaFlagCore() {
       const rows = cfg.max_rows, cols = cfg.max_cols;
       const boxCols = rect && !this.freeRect ? null : cfg.max_cols, boxRows = rect && !this.freeRect ? null : cfg.max_rows;
       const reuse = cfg.reuse_flags, prune = cfg.prune;
-      const tmask = this.tmask, tcap = this.tcap, TW = this.TW;
+      const tmask = this.tmask, tcap = this.tcap, TW = this.TW, rmask = this.rmask;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
       const maxStates = cfg.max_states;
       const live = !!this.live;
@@ -780,6 +795,16 @@ function MegaFlagCore() {
           open.set(nb, prev === undefined ? masks[d] : bsAnd(prev, masks[d]));
         }
         return undo;
+      }
+      /** rough joins a flag of type t would make at cell with the flags already placed */
+      function roughAt(cell, t) {
+        const y = cellY(cell), x = cellX(cell), m = rmask[t];
+        let n = 0;
+        for (let d = 0; d < 4; d++) {
+          const nt = placed.get(cellKey(y + OFFSETS[d][0], x + OFFSETS[d][1]));
+          if (nt !== undefined && (m[d][nt >> 5] >>> (nt & 31)) & 1) n++;
+        }
+        return n;
       }
       function unplace(cell, undo) {
         placed.delete(cell);
@@ -818,7 +843,7 @@ function MegaFlagCore() {
         else { bbox[0] = Math.min(bbox[0], y); bbox[1] = Math.max(bbox[1], y); bbox[2] = Math.min(bbox[2], x); bbox[3] = Math.max(bbox[3], x); }
       });
       const size0 = seeds.length;
-      let bestScore = size0, bestPlaced = new Map(placed);
+      let bestScore = size0, bestPlaced = new Map(placed), roughNow = 0, bestRough = 0;
       const alts = this._alts();
       alts.add(this._assign(placed, start));
       this._publishBest(size0);
@@ -856,23 +881,37 @@ function MegaFlagCore() {
           const mask = open.get(pick);
           open.delete(pick);
           const cands = bsBits(mask, blocked);
+          let cr = null;
+          if (rmask) {
+            // exact matches first
+            cr = new Map(cands.map(t => [t, roughAt(pick, t)]));
+            cands.sort((a, b) => cr.get(a) - cr.get(b));
+          }
           const y = cellY(pick), x = cellX(pick);
           const savedBbox = bbox.slice();
           bbox[0] = Math.min(bbox[0], y); bbox[1] = Math.max(bbox[1], y);
           bbox[2] = Math.min(bbox[2], x); bbox[3] = Math.max(bbox[3], x);
           for (const t of cands) {
             if (stopped) break;
+            const r = cr ? cr.get(t) : 0;
             const undo = place(pick, t);
+            roughNow += r;
             counts[t] += 1;
             const wasFull = (full[t >> 5] >>> (t & 31)) & 1;
             if (counts[t] === tcap[t]) full[t >> 5] |= 1 << (t & 31);
             nodes += 1;
             if (size + 1 > bestScore) {
-              bestScore = size + 1; bestPlaced = new Map(placed);
+              bestScore = size + 1; bestPlaced = new Map(placed); bestRough = roughNow;
               alts.reset(); alts.add(self._assign(placed, start));
               if (live) self._improved(size + 1, () => self._assign(placed, start));
               self._publishBest(size + 1);
-            } else if (size + 1 === bestScore && !alts.full()) alts.add(self._assign(placed, start));
+            } else if (size + 1 === bestScore) {
+              if (roughNow < bestRough) {
+                // as many flags with fewer rough joins: the new best of this start
+                bestPlaced = new Map(placed); bestRough = roughNow;
+                alts.add(self._assign(placed, start), true);
+              } else if (!alts.full()) alts.add(self._assign(placed, start));
+            }
             if (live) self._liveTick(() => snap(size + 1, bestScore));
             if ((maxStates != null && nodes >= maxStates)
                 || (deadline !== null && (nodes & 255) === 0 && Date.now() > deadline)) {
@@ -882,6 +921,7 @@ function MegaFlagCore() {
             }
             if (!wasFull) full[t >> 5] &= ~(1 << (t & 31));
             counts[t] -= 1;
+            roughNow -= r;
             unplace(pick, undo);
           }
           bbox.splice(0, 4, ...savedBbox);
@@ -952,22 +992,23 @@ function MegaFlagCore() {
   }
   const ROUGH = { corner: 0.17, tol: 0.12, from: 0.9, to: 0.5, step: 0.05 };
   /**
-   * Add rough matches to adj (already restricted to `codes`), in both directions, so that no flag
-   * is left without a neighbour. Returns the rough pairs as a Set of "a side b" and, per flag
-   * that needed them, how rough they are.
+   * Add rough matches to adj (already restricted to `codes`), in both directions, so that every
+   * side of every flag has a neighbour where possible. Returns the rough pairs as a Set of
+   * "a side b" and, per flag, the reason for each side that needed them: {code: {side: reason}}.
    *  - A chequered side goes with a plain side of either of its colours.
-   *  - A flag with no neighbour at all first gets the sides that match once the short runs in
-   *    the corners of either side are ignored and colour changes may be further apart; if there are none, the
-   *    sides that have the same colour on the largest share of their length (90%, then 85%, ...
-   *    down to 50%).
+   *  - A side with no exact neighbour gets the sides that match once the short runs in the
+   *    corners of either side are ignored and colour changes may be further apart ("corners");
+   *    if there are none, the sides that have the same colour on the largest share of their
+   *    length (90, then 85, ... down to 50: the reason is that number).
+   * Which sides need rough matches is decided on the exact matches alone, so the result does
+   * not depend on the order of the flags.
    */
   function addRoughMatches(adj, codes, edgesOf) {
     const rough = new Set(), why = {};
-    const add = (a, s, b) => {
-      if (adj[a][s].includes(b)) return;
-      adj[a][s].push(b); adj[b][OPPOSITE[s]].push(a);
-      rough.add(`${a} ${s} ${b}`); rough.add(`${b} ${OPPOSITE[s]} ${a}`);
-    };
+    const note = (a, s, r) => { (why[a] = why[a] || {})[s] = r; };
+    const empty = [];
+    for (const a of codes) for (const s of SIDES) if (adj[a][s].every(o => o === a)) empty.push([a, s]);
+    const found = [];
     for (const a of codes) {
       const ea = edgesOf(a);
       if (!isChequered(ea)) continue;
@@ -975,30 +1016,47 @@ function MegaFlagCore() {
         const cols = new Set(ea[s].map(r => r[0]));
         for (const b of codes) {
           const eb = edgesOf(b)[OPPOSITE[s]];
-          if (b !== a && eb && eb.length === 1 && cols.has(eb[0][0])) add(a, s, b);
+          if (b !== a && eb && eb.length === 1 && cols.has(eb[0][0])) found.push([a, s, b]);
         }
+        note(a, s, "chequered");
       }
-      why[a] = "chequered";
     }
-    const lonely = codes.filter(c => SIDES.every(s => adj[c][s].every(o => o === c)));
-    for (const a of lonely) {
-      const ea = edgesOf(a);
-      let found = [];
-      for (const s of SIDES) for (const b of codes) {
+    for (const [a, s] of empty) {
+      const ea = edgesOf(a)[s];
+      if (!ea || (why[a] && why[a][s])) continue;
+      const ta = trimCorners(ea, ROUGH.corner);
+      const here = [];
+      for (const b of codes) {
         const eb = edgesOf(b)[OPPOSITE[s]];
-        if (b === a || !ea[s] || !eb) continue;
-        const ta = trimCorners(ea[s], ROUGH.corner), tb = trimCorners(eb, ROUGH.corner);
-        if ([[ea[s], eb], [ta, eb], [ea[s], tb], [ta, tb]].some(([x, y]) => edgesMatch(x, y, ROUGH.tol))) found.push([s, b]);
+        if (b === a || !eb) continue;
+        const tb = trimCorners(eb, ROUGH.corner);
+        if ([[ea, eb], [ta, eb], [ea, tb], [ta, tb]].some(([x, y]) => edgesMatch(x, y, ROUGH.tol))) here.push(b);
       }
-      if (found.length) why[a] = "corners";
-      for (let th = ROUGH.from; !found.length && th >= ROUGH.to - 1e-9; th -= ROUGH.step) {
-        for (const s of SIDES) for (const b of codes)
-          if (b !== a && edgeAgreement(ea[s], edgesOf(b)[OPPOSITE[s]]) >= th) found.push([s, b]);
-        if (found.length) why[a] = Math.round(th * 100);
+      if (here.length) note(a, s, "corners");
+      for (let th = ROUGH.from; !here.length && th >= ROUGH.to - 1e-9; th -= ROUGH.step) {
+        for (const b of codes) if (b !== a && edgeAgreement(ea, edgesOf(b)[OPPOSITE[s]]) >= th) here.push(b);
+        if (here.length) note(a, s, Math.round(th * 100));
       }
-      for (const [s, b] of found) add(a, s, b);
+      for (const b of here) found.push([a, s, b]);
+    }
+    for (const [a, s, b] of found) {
+      if (adj[a][s].includes(b)) continue;
+      adj[a][s].push(b); adj[b][OPPOSITE[s]].push(a);
+      rough.add(`${a} ${s} ${b}`); rough.add(`${b} ${OPPOSITE[s]} ${a}`);
     }
     return { rough, why };
+  }
+  /** Number of touching pairs in a layout ([[x, y, code], ...]) that only roughly match. */
+  function roughJoins(placements, rough) {
+    if (!rough || !rough.size) return 0;
+    const at = new Map(placements.map(([x, y, c]) => [x + "," + y, c]));
+    let n = 0;
+    for (const [x, y, c] of placements) {
+      const r = at.get(x + 1 + "," + y), b = at.get(x + "," + (y + 1));
+      if (r && rough.has(`${c} right ${r}`)) n++;
+      if (b && rough.has(`${c} bottom ${b}`)) n++;
+    }
+    return n;
   }
 
   function restrict(adj, members) {
@@ -1021,7 +1079,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, addRoughMatches, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, addRoughMatches, roughJoins, edgeAgreement, trimCorners, placementKey, layoutCells, nearSame, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }

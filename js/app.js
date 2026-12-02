@@ -60,7 +60,7 @@ function hideTip() { tip.classList.remove("show"); }
 /* ------------------------------------------------------------------ settings */
 const opt = {
   set: "iso", strictness: "loose", rows: 6, cols: 8, time: 15, nolimit: false, start: "",
-  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0,
+  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0, rough: true,
 };
 
 /* ------------------------------------------------------------------ flag data */
@@ -88,20 +88,26 @@ const Fictional = MegaFlagFictional(core, PAL, {
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 
 const adjCache = new Map(), roughCache = new Map();
-function adjacency(level = opt.strictness, set = opt.set) {
-  const key = level + "|" + set;
+const NO_ROUGH = { rough: new Set(), why: {} };
+function adjacency(level = opt.strictness, set = opt.set, withRough = opt.rough) {
+  const key = level + "|" + set + "|" + (withRough ? "rough" : "exact");
   if (!adjCache.has(key)) {
     const fullKey = level;
     if (!adjCache.has(fullKey)) adjCache.set(fullKey, core.buildAdjacency(ALL_CODES, c => edgesOf(c, level), TOLERANCE, true));
     const adj = core.restrict(adjCache.get(fullKey), new Set(DB.sets[set]));
-    // flags that match nothing get rough matches, so that every flag can be used
-    roughCache.set(key, core.addRoughMatches(adj, Object.keys(adj), c => edgesOf(c, level)));
+    // sides that match nothing get rough matches, so that every flag can be used on every side
+    roughCache.set(key, withRough ? core.addRoughMatches(adj, Object.keys(adj), c => edgesOf(c, level)) : NO_ROUGH);
     adjCache.set(key, adj);
   }
   return adjCache.get(key);
 }
-/** rough matches of the current settings: { rough: Set("a side b"), why: {code: reason} } */
-function roughMatches(level = opt.strictness, set = opt.set) { adjacency(level, set); return roughCache.get(level + "|" + set); }
+/** rough matches: { rough: Set("a side b"), why: {code: {side: reason}} } */
+function roughMatches(level = opt.strictness, set = opt.set, withRough = opt.rough) {
+  adjacency(level, set, withRough);
+  return roughCache.get(level + "|" + set + "|" + (withRough ? "rough" : "exact"));
+}
+/** the rough matches the current run was made with */
+const runRough = () => run ? roughMatches(run.cfg.strictness, run.cfg.flag_set, !!run.cfg.rough).rough : NO_ROUGH.rough;
 
 /* ------------------------------------------------------------------ images */
 const imgPromises = new Map(), imgReady = new Map();
@@ -301,6 +307,7 @@ function searchConfig() {
     max_states: null, max_flags: null, reuse_flags: false, prune: true, group_flags: true,
     find_ties: true, random_order: true, seed: Math.floor(Math.random() * 2 ** 31),
     strictness: opt.strictness, flag_set: opt.set,
+    rough: opt.rough ? [...roughMatches().rough] : null,
   };
   return cfg;
 }
@@ -313,9 +320,9 @@ async function make(timeOverride, fixed) {
     // continue from a grid edited by hand: keep its flags where they are, with the flag set and
     // colour matching they were placed with
     Object.assign(cfg, { mode: "rect", max_rows: show.base.length, max_cols: show.base[0].length, fixed,
-                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set });
+                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set, rough: run.cfg.rough });
   } else show.hand = new Set();
-  const adj = adjacency(cfg.strictness, cfg.flag_set);
+  const adj = adjacency(cfg.strictness, cfg.flag_set, !!cfg.rough);
   const probe = new core.MegaFlagSearch(cfg, adj);
   const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
   const watching = opt.watch;
@@ -379,6 +386,10 @@ function finishRun(me, ok) {
     }
   }
   if (!me.ties.length && me.best) me.ties.push(me.best.placements);
+  // the layouts with the fewest rough joins first
+  const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough).rough;
+  const rj = new Map(me.ties.map(pl => [pl, core.roughJoins(pl, rough)]));
+  me.ties.sort((a, b) => rj.get(a) - rj.get(b));
   me.score = bestScore;
   me.complete = ok && done.length === me.starts.length && done.every(r => r.complete);
   me.stopped = !ok && !me.timedOut;          // the Stop button, not the time running out
@@ -417,12 +428,14 @@ function describe() {
   }
   const full = me.score === rows * cols;
   const time = me.budget >= 60 ? `${me.budget / 60} minute${me.budget > 60 ? "s" : ""}` : `${me.budget} seconds`;
+  const nRough = core.roughJoins(me.ties[me.tie], runRough());
   let text = `<b>${me.score} flags</b>, ${rows} × ${cols}${me.fixed ? `, keeping the ${me.fixed} flag${me.fixed > 1 ? "s" : ""} that were on the grid` : ""}. `;
   if (me.stopped) text += "You stopped the search: a bigger one may exist.";
-  else if (me.complete) text += full ? "Every cell is filled: a perfect mega flag."
+  else if (me.complete) text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.")
     : me.fixed ? `This is the most flags possible around the ${me.fixed} you kept.` : "This is the biggest mega flag possible with these settings.";
-  else text += full ? "Every cell is filled: a perfect mega flag." : `The biggest found in ${time}. Search longer to try for a bigger one.`;
+  else text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.") : `The biggest found in ${time}. Search longer to try for a bigger one.`;
   if (me.ties.length > 1) text += ` There are other layouts with as many flags: use ‹ ›.`;
+  if (nRough) text += ` <span class="note">${nRough} join${nRough > 1 ? "s" : ""} only roughly match (orange marks).</span>`;
   setStatus(text + fillText());
 }
 function fillText() {
@@ -474,6 +487,25 @@ async function drawStage(grid, filled) {
     for (let y = 1; y < rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + .5); ctx.lineTo(cols * tw, y * th + .5); ctx.stroke(); }
   }
   hideTip();
+  // rough joins: a short dashed orange mark across the border (not in the downloaded image)
+  const rough = runRough();
+  if (rough.size) {
+    const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3), len = th * 0.5, lw = Math.max(2, tw / 40);
+    ctx.lineWidth = lw; ctx.setLineDash([lw * 1.6, lw * 1.2]);
+    grid.forEach((row, y) => row.forEach((c, x) => {
+      if (!c || Fictional.isFake(c)) return;
+      const r = row[x + 1], b = grid[y + 1] && grid[y + 1][x];
+      const marks = [];
+      if (r && rough.has(`${c} right ${r}`)) marks.push([(x + 1) * tw, y * th + (th - len) / 2, (x + 1) * tw, y * th + (th + len) / 2]);
+      if (b && rough.has(`${c} bottom ${b}`)) marks.push([x * tw + (tw - len) / 2, (y + 1) * th, x * tw + (tw + len) / 2, (y + 1) * th]);
+      for (const [x0, y0, x1, y1] of marks) {
+        for (const [col, off] of [["#fff", 0], ["#e07b12", lw * 1.4]]) {
+          ctx.strokeStyle = col; ctx.lineDashOffset = off; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+      }
+    }));
+    ctx.setLineDash([]);
+  }
   stage.classList.toggle("editing", edit.on);
   cv.addEventListener("click", ev => {
     if (!edit.on) return;
@@ -546,7 +578,7 @@ function leaveEdit(keep) {
 }
 /** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
 function fitsAt(x, y) {
-  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set);
+  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set, !!run.cfg.rough);
   const used = new Set(g.flat().filter(Boolean));
   const nbs = [];
   for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
@@ -659,20 +691,23 @@ async function selectFlag(c) {
   await ensureImgs([c]);
   const simp = canvas(300, 200);
   drawFlag(simp.getContext("2d"), c, "simplified", 0, 0, 300, 200);
-  const { rough, why } = roughMatches();
+  const { rough, why: whyAll } = roughMatches();
+  const why = whyAll[c] || {};
   const side = s => {
     const list = [...new Set(adj[c][s])].filter(o => o !== c).sort((a, b) => name(a).localeCompare(name(b)));
     const isRough = o => rough.has(`${c} ${s} ${o}`);
     const nRough = list.filter(isRough).length;
+    const because = why[s] === "chequered" ? "chequered: also plain sides of either colour"
+      : why[s] === "corners" ? "no exact match: matching once thin corner colours are ignored"
+      : why[s] ? `no exact match: the same colour on at least ${why[s]}% of the side` : "";
     return h("div", { class: "side" },
       h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` +
         (nRough ? nRough === list.length ? ", roughly" : `, ${nRough} roughly` : "") : "nothing fits")),
+      because ? h("p", { class: "small muted" }, because) : null,
       h("div", { class: "minis" }, list.map(o => h("button", { class: "mini" + (isRough(o) ? " rough" : ""), type: "button",
         title: name(o) + (isRough(o) ? " (rough match)" : ""), onclick: () => selectFlag(o) }, flagImg(o)))));
   };
-  const reason = why[c] === "chequered" ? "Its chequered sides also go with plain sides of either colour (dashed)."
-    : why[c] === "corners" ? "No flag matches it exactly, so it goes with flags that match once the thin colours in the corners are ignored (dashed)."
-    : why[c] ? `No flag matches it exactly, so it goes with flags whose touching side has the same colour on at least ${why[c]}% of its length (dashed).` : "";
+  const reason = Object.keys(why).length ? "Rough matches (dashed) stand in where no flag matches a side exactly." : "";
   box.replaceChildren(
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)), reason ? h("p", { class: "small muted" }, reason) : null, h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
@@ -702,6 +737,7 @@ function init() {
   bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)));
   bind("#time", "time", Number);
   bind("#strict", "strictness", v => v, () => { if (selected) selectFlag(selected); });
+  bind("#rough", "rough", Boolean, () => { fillStarts(); if (selected) selectFlag(selected); });
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
   bind("#look", "look", v => v, () => { if (show.grid) drawStage(show.grid, show.filled); });
