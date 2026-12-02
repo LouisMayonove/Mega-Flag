@@ -15,8 +15,8 @@
  * Candidates are the designs below, built from every subset of the fixed sides,
  * from the sides reduced to their main colour, and plain fields; optionally also
  * with a Union Jack canton in one corner. A canton is only kept where a neighbour
- * shows a Union Jack on the side it touches (the sides it touches match almost
- * exactly and the design matches better than without it), is scored with the
+ * shows a Union Jack on a side it touches (that side matches almost exactly and
+ * the design matches better than without it), is scored with the
  * complexity of the design without it, and is never placed next to a gap that is
  * still to be filled.
  *
@@ -578,7 +578,35 @@ function MegaFlagFictional(core, PAL) {
     for (const [c, l] of len) if (l > bl) { best = c; bl = l; }
     return [[best, 0, 1]];
   }
-  function candidatesFor(req, tol, pick, r, cantons, openSides) {
+  /** If one half of an edge is a Union Jack (4+ runs with red, white and blue, all packed
+   *  into that half), which half: "start" or "end"; otherwise null. */
+  function ujHalf(runs) {
+    if (!runs || runs.length < 4) return null;
+    const cs = new Set(runs.map(x => x[0]));
+    if (!cs.has("red") || !cs.has("white") || !cs.has("blue")) return null;
+    const inner = full(runs).slice(0, -1).map(x => x[2]);
+    if (inner.every(b => b <= 0.55)) return "start";
+    if (inner.every(b => b >= 0.45)) return "end";
+    return null;
+  }
+  /** the edge as it is outside the half at `half`, extended over that half */
+  function outsideHalf(runs, half) {
+    const r = full(runs).map(x => x.slice());
+    const part = half === "start" ? r.filter(x => x[2] > 0.5 + 1e-9) : r.filter(x => x[1] < 0.5 - 1e-9);
+    if (!part.length) return r;
+    if (half === "start") part[0][1] = 0; else part[part.length - 1][2] = 1;
+    return part;
+  }
+  function candidatesFor(orig, tol, pick, r, cantons, openSides) {
+    // A Union Jack half-edge can only be reproduced by a canton: every other design sees that
+    // half as a continuation of the rest of the edge (it is then scored as a mismatch there),
+    // instead of extruding its thin red, white and blue runs across the flag.
+    const uj = {}, req = {};
+    for (const s of SIDES) {
+      if (!orig[s]) continue;
+      uj[s] = ujHalf(orig[s]);
+      req[s] = uj[s] ? outsideHalf(orig[s], uj[s]) : orig[s];
+    }
     const fixed = SIDES.filter(s => req[s]);
     const out = new Map();
     const add = d => { if (d) { const k = JSON.stringify(d); if (!out.has(k)) out.set(k, d); } };
@@ -612,17 +640,22 @@ function MegaFlagFictional(core, PAL) {
     for (const c of colours) add({ kind: "h", stripes: [[c, 0, 1]] });   // plain field
     if (!fixed.length) add(randomDesign(pick, r));
     if (cantons) {
-      // the same kinds of designs with a canton: built ignoring the two sides the canton touches
-      const bases = [...colours].map(c => ({ kind: "h", stripes: [[c, 0, 1]] }));
-      for (const f of [fitH, fitV, fitQuad]) bases.push(f(req, tol, pick));
-      for (const corner in CORNER) {
+      // a canton on the corner of each Union Jack half-edge, over every kind of design built
+      // from the sides as they are outside the canton
+      const corners = new Set();
+      for (const s of fixed) if (uj[s]) {
+        const along = uj[s] === "start" ? 0 : 1;                // which end of the side
+        if (s === "top" || s === "bottom") corners.add((s === "top" ? "t" : "b") + (along ? "r" : "l"));
+        else corners.add((along ? "b" : "t") + (s === "left" ? "l" : "r"));
+      }
+      for (const corner of corners) {
         // not next to a gap filled later: that flag would have to match the canton
         if (CORNER[corner].some(s => openSides.has(s))) continue;
-        const sub = {}, main = {};
-        for (const s of fixed) if (!CORNER[corner].includes(s)) { sub[s] = req[s]; main[s] = mainColour(req[s]); }
-        const own = [];
-        for (const v of [sub, main]) { for (const f of [fitH, fitV, fitQuad]) own.push(f(v, tol, pick)); if (Object.keys(v).length) own.push(fitNearest(v)); }
-        for (const b of bases.concat(own)) if (b) add({ ...b, canton: corner });
+        const bases = [...new Set(fixed.flatMap(s => req[s].map(x => x[0])))].map(c => ({ kind: "h", stripes: [[c, 0, 1]] }));
+        for (const f of [fitH, fitV, fitQuad]) bases.push(f(req, tol, pick));
+        for (const f of [fitTri, fitBand, fitBend]) bases.push(...f(req, pick));
+        bases.push(fitGrid(req, 3, 2), fitGrid(req, 4, 3), fitNearest(req));
+        for (const b of bases) if (b) add({ ...b, canton: corner });
       }
     }
     return [...out.values()];
@@ -686,12 +719,14 @@ function MegaFlagFictional(core, PAL) {
         let mis, cx;
         if (d.canton) {
           // a canton needs a reason: a neighbour shows a Union Jack where the canton touches it.
-          // At least one side it touches has a neighbour, every such side matches almost exactly,
-          // and the whole design matches better than without the canton. It is scored with the
-          // complexity of the design without it, so it can never win by hiding complexity.
+          // At least one side it touches matches that neighbour almost exactly (a run pattern this
+          // busy only matches a real Union Jack), and the whole design matches better than without
+          // the canton; the other side it touches counts as ordinary mismatch. It is scored with
+          // the complexity of the design without it, so it can never win by hiding complexity.
           const { canton, ...base } = d, b = plain.get(JSON.stringify(base));
           const touched = CORNER[canton].filter(s => pickReq[s]);
-          if (!b || !touched.length || touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) > 0.02)) continue;
+          if (!b || !touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) <= 0.02 &&
+                                         pickReq[s].length >= 4)) continue;
           mis = mismatch(scores[i].edges, pickReq, opts.tolerance);
           if (mis >= b.mis - 0.02) continue;
           cx = b.cx;
