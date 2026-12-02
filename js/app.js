@@ -71,6 +71,7 @@ function hideTip() { tip.classList.remove("show"); }
 const opt = {
   set: "iso", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
   simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 70,
+  marks: true,          // dashed marks on weak joins and on filled-in gaps
 };
 
 /* ------------------------------------------------------------------ flag data */
@@ -195,7 +196,7 @@ async function renderMega(grid, tw, scale, filled) {
   ctx.scale(scale, scale);
   ctx.fillStyle = GAP; ctx.fillRect(0, 0, cols * tw, rows * th);
   grid.forEach((row, y) => row.forEach((c, x) => { if (c) drawFlag(ctx, c, x * tw, y * th, tw, th); }));
-  if (filled) {
+  if (filled && opt.marks) {
     // dashed outline on what was filled in: dark = made up, orange = made up with approximate
     // edges, green = a flag of the mega flag used again
     const dash = Math.max(2, tw / 30);
@@ -552,7 +553,7 @@ function describe() {
     const nRough = joins.filter(v => v < opt.threshold / 100).length;
     setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b>, ${rows} × ${cols}, changed by hand.` +
       (p ? ` ${p} pinned (blue dot${p > 1 ? "s" : ""}): ${p > 1 ? "they stay" : "it stays"} when you make a new mega flag.` : "") +
-      (nRough ? ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${opt.threshold}% threshold (orange marks).</span>` : "") + fillText());
+      (nRough ? ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${opt.threshold}% threshold${opt.marks ? " (orange marks)" : ""}.</span>` : "") + fillText());
     return;
   }
   const full = me.score === rows * cols;
@@ -566,7 +567,7 @@ function describe() {
   else text += full ? (nRough ? "Every cell is filled." : "Every cell is filled: a perfect mega flag.") : `The biggest found in ${time}. Search longer to try for a bigger one.`;
   if (me.ties.length > 1) text += ` There are other layouts with as many flags: use ‹ ›.`;
   if (joins.length) text += ` Its joins score ${Math.round(joins.reduce((t, v) => t + v, 0) / joins.length * 100)}% on average, the weakest ${Math.round(Math.min(...joins) * 100)}%.`;
-  if (nRough) text += ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${me.cfg.threshold}% threshold (orange marks): a side that nothing else fits.</span>`;
+  if (nRough) text += ` <span class="note">${nRough} join${nRough > 1 ? "s are" : " is"} below the ${me.cfg.threshold}% threshold${opt.marks ? " (orange marks)" : ""}: a side that nothing else fits.</span>`;
   setStatus(text + fillText());
 }
 function fillText() {
@@ -576,8 +577,8 @@ function fillText() {
     const made = f.result.fakes.length, approx = f.result.fakes.filter(id => !Fictional.get(id).exact).length;
     const reused = f.result.reused.filter(u => f.inSearch.has(u.code)).length;
     const parts = [];
-    if (reused) parts.push(`${reused} flag${reused > 1 ? "s" : ""} used again (green outline)`);
-    if (made) parts.push(`${made} made-up flag${made > 1 ? "s" : ""} (dark outline${approx ? `, orange where the edges only roughly match` : ""})`);
+    if (reused) parts.push(`${reused} flag${reused > 1 ? "s" : ""} used again${opt.marks ? " (green outline)" : ""}`);
+    if (made) parts.push(`${made} made-up flag${made > 1 ? "s" : ""}${opt.marks ? ` (dark outline${approx ? `, orange where the edges only roughly match` : ""})` : ""}`);
     text += `<br>Gaps filled: ${parts.join(", ")}.`;
     if (f.added.length) text += ` <span class="note">${esc(f.added.map(name).join(", "))} also fit${f.added.length > 1 ? "" : "s"} a gap: a longer search may find a bigger mega flag.</span>`;
     if (f.result.unfilled.length) text += ` ${f.result.unfilled.length} gap${f.result.unfilled.length > 1 ? "s" : ""} could not be filled.`;
@@ -619,7 +620,7 @@ async function drawStage(grid, filled) {
   }
   hideTip();
   // joins below the threshold: a short dashed orange mark across the border (not in the downloaded image)
-  if (run && run.cfg) {
+  if (run && run.cfg && opt.marks) {
     const t = (run.edited ? opt.threshold : run.cfg.threshold) / 100;
     const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3), len = th * 0.5, lw = Math.max(2, tw / 40);
     ctx.lineWidth = lw; ctx.setLineDash([lw * 1.6, lw * 1.2]);
@@ -987,6 +988,7 @@ function init() {
   showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
+  bind("#marks", "marks", Boolean, () => { if (show.grid && !intro.on && !(run && run.pool)) { drawStage(show.grid, show.filled); describe(); } });
   bind("#simplicity", "simplicity", Number, () => { if (show.filled) { show.filled = null; fillGaps(); } });
   bind("#cantons", "cantons", Boolean, () => { if (show.filled) { show.filled = null; fillGaps(); } });
   $("#go").addEventListener("click", () => make());
