@@ -339,3 +339,6 @@ h3 .reset-link { margin-left: auto; }
 .live-head .seg button { font-size: .8rem; padding: 4px 10px; }
 
 .pill.fict { background: #efe9fb; color: #4b2a9a; }
+
+.rv-bar .sim { gap: 6px; font-size: .85rem; }
+.rv-bar .sim input[type=range] { width: 110px; }

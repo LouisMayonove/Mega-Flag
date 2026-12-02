@@ -1,5 +1,22 @@
 /* Fictional flags: fill the gaps of a mega flag with made-up flags whose edges
- * match every neighbour.
+ * match their neighbours.
+ *
+ * Regularisation: for each gap many designs are scored with
+ *     cost = (1 - a) * mismatch + a * complexity
+ * mismatch   = mean over the fixed sides of the share of the shared edge whose
+ *              colour differs (a boundary shifted by less than the tolerance
+ *              does not count), 0 = perfect match;
+ * complexity = c / (c + 2) with c = 0.5 * (colours - 1) + 0.35 * boundary length
+ *              (in flag heights), measured on the drawn design, 0 = plain field;
+ * a (0..1) is the simplicity weight. a = 0 keeps the most accurate design (the
+ * simplest among equally accurate ones); larger a accepts edges that differ
+ * from the neighbours in exchange for simpler flags.
+ * Candidates are the designs below, built from every subset of the fixed sides,
+ * from the sides reduced to their main colour, and plain fields; optionally also
+ * with a Union Jack canton in one corner. A canton is decoration: its area is not
+ * counted as complexity, and it is only allowed where its edges match the
+ * neighbours at least as well as the same design without it, and not next to a
+ * gap that is still to be filled.
  *
  * Each gap has up to four fixed sides: the facing edge of each neighbour
  * (colour runs). Designs are tried in order:
@@ -20,6 +37,7 @@ function MegaFlagFictional(core, PAL) {
   const SIDES = core.SIDES, OPP = core.OPPOSITE;
   const STEP = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
   const VW = 180, VH = 120;                 // verification canvas (3:2)
+  const SW = 60, SH = 40;                   // scoring canvas
   const registry = new Map();               // id -> fictional flag
   let counter = 0;
 
@@ -125,8 +143,7 @@ function MegaFlagFictional(core, PAL) {
     const a = pick([]), b = pick([a]), c = pick([b]);
     return { kind: r() < 0.5 ? "h" : "v", stripes: [[a, 0, 1 / 3], [b, 1 / 3, 2 / 3], [c, 2 / 3, 1]] };
   }
-  function withEmblem(d, pick, r, always) {
-    if (!always && r() < 0.5) return d;
+  function withEmblem(d, pick, r) {
     const used = new Set();
     if (d.stripes) d.stripes.forEach(s => used.add(s[0]));
     if (d.q) d.q.forEach(c => used.add(c));
@@ -135,6 +152,12 @@ function MegaFlagFictional(core, PAL) {
     return { ...d, emblem: { shape: shapes[Math.floor(r() * shapes.length)], colour: pick([...used]), size: 0.13 + r() * 0.07 } };
   }
   const KIND = { h: "horizontal stripes", v: "vertical stripes", quad: "quartered / cross", nearest: "built from its neighbours' edges" };
+  const CORNER = { tl: ["top", "left"], tr: ["top", "right"], bl: ["bottom", "left"], br: ["bottom", "right"] };
+  const CORNER_NAME = { tl: "top-left", tr: "top-right", bl: "bottom-left", br: "bottom-right" };
+  const kindOf = d => (d.kind === "h" && d.stripes.length === 1 ? "plain field" : KIND[d.kind]) +
+    (d.emblem ? " with an emblem" : "") + (d.canton ? `, Union Jack canton (${CORNER_NAME[d.canton]})` : "");
+  // canton rectangle as fractions of the flag: a quarter, in the given corner
+  const cantonRect = c => [c[1] === "l" ? 0 : 0.5, c[0] === "t" ? 0 : 0.5, 0.5, 0.5];
 
   /* ---------------- drawing ---------------- */
   const nearestCache = new Map();
@@ -162,6 +185,33 @@ function MegaFlagFictional(core, PAL) {
     nearestCache.set(key, cv);
     return cv;
   }
+  /** Union Jack in the rectangle (x, y, w, h), in the palette's blue, white and red */
+  function unionJack(ctx, x, y, w, h) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    ctx.translate(x, y);
+    const u = h / 30;                                   // the flag's unit: 30 units high
+    ctx.fillStyle = rgb("blue"); ctx.fillRect(0, 0, w, h);
+    const bar = (x0, y0, x1, y1, width, colour) => {
+      ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.lineCap = "butt";
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    };
+    // white saltire
+    bar(0, 0, w, h, 6 * u, rgb("white")); bar(w, 0, 0, h, 6 * u, rgb("white"));
+    // red saltire, counterchanged: in each quarter the red stripe lies on one side of the diagonal
+    const len = Math.hypot(w, h), off = 1.5 * u;
+    const nx = -h / len * off, ny = w / len * off;      // normal of the "\" diagonal
+    const quarter = (qx, qy, fn) => { ctx.save(); ctx.beginPath(); ctx.rect(qx * w / 2, qy * h / 2, w / 2, h / 2); ctx.clip(); fn(); ctx.restore(); };
+    quarter(0, 0, () => bar(0 - nx, 0 - ny, w - nx, h - ny, 2 * u, rgb("red")));
+    quarter(1, 1, () => bar(0 + nx, 0 + ny, w + nx, h + ny, 2 * u, rgb("red")));
+    const mx = h / len * off, my = w / len * off;       // normal of the "/" diagonal
+    quarter(1, 0, () => bar(w - mx, 0 + my, 0 - mx, h + my, 2 * u, rgb("red")));
+    quarter(0, 1, () => bar(w + mx, 0 - my, 0 + mx, h - my, 2 * u, rgb("red")));
+    // St George's cross
+    ctx.fillStyle = rgb("white"); ctx.fillRect(w / 2 - 5 * u, 0, 10 * u, h); ctx.fillRect(0, h / 2 - 5 * u, w, 10 * u);
+    ctx.fillStyle = rgb("red"); ctx.fillRect(w / 2 - 3 * u, 0, 6 * u, h); ctx.fillRect(0, h / 2 - 3 * u, w, 6 * u);
+    ctx.restore();
+  }
   function star(ctx, cx, cy, R) {
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
@@ -188,6 +238,10 @@ function MegaFlagFictional(core, PAL) {
     } else if (d.kind === "nearest") {
       ctx.drawImage(nearestCanvas(d, Math.max(1, Math.round(w)), Math.max(1, Math.round(h))), 0, 0, w, h);
     }
+    if (d.canton) {
+      const [fx, fy, fw, fh] = cantonRect(d.canton);
+      unionJack(ctx, Math.round(fx * w), Math.round(fy * h), Math.round((fx + fw) * w) - Math.round(fx * w), Math.round((fy + fh) * h) - Math.round(fy * h));
+    }
     if (d.emblem) {
       const R = d.emblem.size * h, cx = w / 2, cy = h / 2;
       ctx.fillStyle = rgb(d.emblem.colour);
@@ -199,11 +253,129 @@ function MegaFlagFictional(core, PAL) {
   }
 
   /* ---------------- checking with the real pipeline ---------------- */
-  function edgesOfDesign(d, level, params) {
-    const cv = canvas(VW, VH), ctx = cv.getContext("2d", { willReadFrequently: true });
-    drawDesign(ctx, d, 0, 0, VW, VH);
-    const cls = core.classifyPixels(ctx.getImageData(0, 0, VW, VH).data, params);
-    return core.extractFlag(cls, VW, VH, false, params).edges[level];
+  // Reading pixels back from a canvas has a large fixed cost, so designs are drawn
+  // side by side on one atlas and read with a single getImageData.
+  let atlas = null;
+  function readDesigns(designs, level, params, w, h) {
+    const per = Math.max(1, Math.min(designs.length, Math.floor(4096 / w)));
+    const W = per * w, H = Math.ceil(designs.length / per) * h;
+    if (!atlas || atlas.canvas.width < W || atlas.canvas.height < H) {
+      const cv = canvas(Math.max(W, atlas ? atlas.canvas.width : 0), Math.max(H, atlas ? atlas.canvas.height : 0));
+      atlas = cv.getContext("2d", { willReadFrequently: true });
+    }
+    atlas.clearRect(0, 0, W, H);
+    designs.forEach((d, i) => drawDesign(atlas, d, (i % per) * w, Math.floor(i / per) * h, w, h));
+    const all = core.classifyPixels(atlas.getImageData(0, 0, W, H).data, params);
+    const pts = core.edgeSamplePoints(w, h, false, params), lut = core.foldLut(level);
+    return designs.map((d, i) => {
+      const ox = (i % per) * w, oy = Math.floor(i / per) * h, cls = new Int8Array(w * h);
+      for (let y = 0; y < h; y++) cls.set(all.subarray((oy + y) * W + ox, (oy + y) * W + ox + w), y * w);
+      // the edges at one strictness level, as extractFlag reads them
+      const edges = {};
+      for (const side of SIDES) edges[side] = core.finishEdge(core.toRuns(pts[side].map(([x, y]) => lut[cls[y * w + x]]), params.minRun), params.minPartial);
+      return { cls, edges };
+    });
+  }
+  function readDesign(d, level, params, w, h) { return readDesigns([d], level, params, w, h)[0]; }
+  // scores of designs at the scoring size; designs recur from gap to gap
+  const scoreCache = new Map();
+  let cacheParams = null;
+  function scoreDesigns(designs, level, params) {
+    if (params !== cacheParams) { scoreCache.clear(); cacheParams = params; }   // new colour parameters
+    if (scoreCache.size > 20000) scoreCache.clear();
+    const keys = designs.map(d => level + JSON.stringify(d));
+    const todo = designs.filter((d, i) => !scoreCache.has(keys[i]));
+    if (todo.length) readDesigns(todo, level, params, SW, SH).forEach(({ cls, edges }, i) =>
+      scoreCache.set(level + JSON.stringify(todo[i]), { edges, cx: complexity(cls, SW, SH, level, todo[i].canton) }));
+    return keys.map(k => scoreCache.get(k));
+  }
+  function edgesOfDesign(d, level, params) { return readDesign(d, level, params, VW, VH).edges; }
+  /** 0 = plain field; grows with the number of colours and the length of the boundaries */
+  function complexity(cls, w, h, level, canton) {
+    const lut = core.foldLut(level), counts = new Map();
+    let hd = 0, vd = 0;
+    let mx0 = -1, my0 = -1, mx1 = -1, my1 = -1;          // canton area (with a 1-pixel margin) is not counted
+    if (canton) {
+      const [fx, fy, fw, fh] = cantonRect(canton);
+      mx0 = Math.round(fx * w) - 1; my0 = Math.round(fy * h) - 1; mx1 = Math.round((fx + fw) * w) + 1; my1 = Math.round((fy + fh) * h) + 1;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (x >= mx0 && x < mx1 && y >= my0 && y < my1) continue;
+      const c = lut[cls[y * w + x]];
+      counts.set(c, (counts.get(c) || 0) + 1);
+      if (x && lut[cls[y * w + x - 1]] !== c) hd++;
+      if (y && lut[cls[(y - 1) * w + x]] !== c) vd++;
+    }
+    let colours = 0;
+    for (const n of counts.values()) if (n >= 0.01 * w * h) colours++;
+    const c = 0.5 * Math.max(0, colours - 1) + 0.35 * (hd + vd) / h;
+    return c / (c + 2);
+  }
+  /** share of the required edge whose colour is not found within +-tol on the design's edge */
+  function sideMismatch(have, want, tol) {
+    if (!have) return 1;
+    const end = want[want.length - 1][2], N = 60;
+    let bad = 0;
+    for (let i = 0; i < N; i++) {
+      const t = (i + 0.5) / N * end, c = runAt(want, t);
+      if (runAt(have, t) !== c && runAt(have, Math.max(0, t - tol)) !== c && runAt(have, Math.min(0.9999, t + tol)) !== c) bad++;
+    }
+    return bad / N;
+  }
+  function mismatch(edges, req, tol) {
+    let sum = 0, n = 0;
+    for (const s of SIDES) if (req[s]) { sum += sideMismatch(edges[s], req[s], tol); n++; }
+    return n ? sum / n : 0;
+  }
+  // an edge reduced to its main colour
+  function mainColour(runs) {
+    const len = new Map();
+    for (const [c, a, b] of runs) len.set(c, (len.get(c) || 0) + b - a);
+    let best = null, bl = -1;
+    for (const [c, l] of len) if (l > bl) { best = c; bl = l; }
+    return [[best, 0, 1]];
+  }
+  function candidatesFor(req, tol, pick, r, cantons, openSides) {
+    const fixed = SIDES.filter(s => req[s]);
+    const out = new Map();
+    const add = d => { if (d) { const k = JSON.stringify(d); if (!out.has(k)) out.set(k, d); } };
+    const variants = [];
+    for (let m = 1; m < (1 << fixed.length); m++) {             // every non-empty subset of the fixed sides
+      const sub = {};
+      fixed.forEach((s, i) => { if (m & (1 << i)) sub[s] = req[s]; });
+      variants.push(sub);
+      const main = {};
+      for (const s in sub) main[s] = mainColour(sub[s]);
+      variants.push(main);
+    }
+    for (const v of variants) {
+      for (const f of [fitH, fitV, fitQuad]) add(f(v, tol, pick));
+      add(fitNearest(v));
+    }
+    if (fixed.length) {
+      const near = fitNearest(req);
+      add(withEmblem(near, pick, r));                           // hides the point where the divisions meet
+    }
+    const colours = new Set();
+    for (const s of fixed) req[s].forEach(x => colours.add(x[0]));
+    if (!colours.size) colours.add(pick([]));
+    for (const c of colours) add({ kind: "h", stripes: [[c, 0, 1]] });   // plain field
+    if (!fixed.length) add(randomDesign(pick, r));
+    if (cantons) {
+      // the same kinds of designs with a canton: built ignoring the two sides the canton touches
+      const bases = [...colours].map(c => ({ kind: "h", stripes: [[c, 0, 1]] }));
+      for (const f of [fitH, fitV, fitQuad]) bases.push(f(req, tol, pick));
+      for (const corner in CORNER) {
+        // not next to a gap filled later: that flag would have to match the canton
+        if (CORNER[corner].some(s => openSides.has(s))) continue;
+        const sub = {}, main = {};
+        for (const s of fixed) if (!CORNER[corner].includes(s)) { sub[s] = req[s]; main[s] = mainColour(req[s]); }
+        const own = [];
+        for (const v of [sub, main]) { for (const f of [fitH, fitV, fitQuad]) own.push(f(v, tol, pick)); if (Object.keys(v).length) own.push(fitNearest(v)); }
+        for (const b of bases.concat(own)) if (b) add({ ...b, canton: corner });
+      }
+    }
+    return [...out.values()];
   }
   function matches(edges, req, tol) {
     for (const s of SIDES) if (req[s] && !core.edgesMatch(edges[s], req[s], tol)) return false;
@@ -211,7 +383,8 @@ function MegaFlagFictional(core, PAL) {
   }
 
   /**
-   * grid: rows of codes (null = gap). opts: {level, tolerance, params, edgesOf(code) -> {side: runs}}.
+   * grid: rows of codes (null = gap).
+   * opts: {level, tolerance, params, simplicity (0..1), cantons (bool), edgesOf(code) -> {side: runs}}.
    * Returns {grid, fakes: [ids], unfilled: [{x, y, reason}]}.
    */
   async function fillGaps(grid, opts, onProgress) {
@@ -249,28 +422,37 @@ function MegaFlagFictional(core, PAL) {
         const from = choices.length ? choices : palette;
         return from[Math.floor(r() * from.length)];
       };
-      const candidates = [];
-      if (pickN === 0) candidates.push(withEmblem(randomDesign(pick, r), pick, r, false));
-      else {
-        const fits = [fitH, fitV, fitQuad].map(f => f(pickReq, opts.tolerance, pick)).filter(Boolean);
-        for (const d of fits) candidates.push(withEmblem(d, pick, r, false), d);
-        const near = fitNearest(pickReq);
-        candidates.push(withEmblem(near, pick, r, true), near);
+      const a = Math.min(1, Math.max(0, opts.simplicity || 0));
+      let best = null;
+      const openSides = new Set(SIDES.filter(s => {
+        const nx = x + STEP[s][0], ny = y + STEP[s][1];
+        return nx >= 0 && ny >= 0 && nx < cols && ny < rows && pending.has(ny * cols + nx);
+      }));
+      const cands = candidatesFor(pickReq, opts.tolerance, pick, r, opts.cantons, openSides), scores = scoreDesigns(cands, opts.level, opts.params);
+      const misOf = new Map();
+      cands.forEach((d, i) => { if (!d.canton) misOf.set(JSON.stringify(d), mismatch(scores[i].edges, pickReq, opts.tolerance)); });
+      for (let i = 0; i < cands.length; i++) {
+        const d = cands[i], { edges, cx } = scores[i];
+        const mis = d.canton ? mismatch(edges, pickReq, opts.tolerance) : misOf.get(JSON.stringify(d));
+        if (d.canton) {
+          // a canton is decoration: keep it only where it costs no accuracy
+          const { canton, ...base } = d, baseMis = misOf.get(JSON.stringify(base));
+          if (baseMis === undefined || mis > baseMis + 1e-9) continue;
+        }
+        const cost = (1 - a) * mis + a * cx + 1e-4 * cx;
+        if (!best || cost < best.cost - 1e-9) best = { d, cost, cx };
       }
-      let placed = false;
-      for (const d of candidates) {
-        const edges = edgesOfDesign(d, opts.level, opts.params);
-        if (!matches(edges, pickReq, opts.tolerance)) continue;
+      if (best) {
+        const edges = edgesOfDesign(best.d, opts.level, opts.params);      // full-size read: what neighbours see
+        const exact = matches(edges, pickReq, opts.tolerance);
         const id = "~" + (++counter);
-        registry.set(id, { id, design: d, edges, name: `Fictional flag ${fakes.length + 1}`, kind: KIND[d.kind] });
+        registry.set(id, { id, design: best.d, edges, name: `Fictional flag ${fakes.length + 1}`, kind: kindOf(best.d),
+                           exact, mismatch: mismatch(edges, pickReq, opts.tolerance), complexity: best.cx });
         cur[y][x] = id;
         fakes.push(id);
-        placed = true;
-        break;
-      }
-      if (!placed) unfilled.push({ x, y, reason: "no design matched every neighbour" });
+      } else unfilled.push({ x, y, reason: "no design could be built" });
       n++;
-      if (onProgress && n % 4 === 0) { onProgress(n, total); await new Promise(res => setTimeout(res, 0)); }
+      if (onProgress && n % 2 === 0) { onProgress(n, total); await new Promise(res => setTimeout(res, 0)); }
     }
     return { grid: cur, fakes, unfilled };
   }

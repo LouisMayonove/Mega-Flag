@@ -1063,7 +1063,7 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 /* ------------------------------------------------------------------ */
 /* result viewer (search results and gallery)                          */
 /* ------------------------------------------------------------------ */
-const rvPrefs = { style: "original", codes: false, lines: true, size: 300 };
+const rvPrefs = { style: "original", codes: false, lines: true, size: 300, simplicity: 0.3, cantons: true };
 function asText(grid) {
   const w = Math.max(2, ...grid.flat().map(c => c ? c.length : 2));
   return grid.map(r => r.map(c => (c || "..").padEnd(w)).join(" ")).join("\n");
@@ -1078,28 +1078,47 @@ function mountResult(box, res) {
   const gaps = rows * cols - score;
   const filled = res.filled;                    // {grid, fakes, unfilled} once gaps are filled
   const grid = filled ? filled.grid : res.grid;
+  const approx = filled ? filled.fakes.filter(id => !Fictional.get(id).exact).length : 0;
   const info = h("div", { class: "rv-info" },
     h("span", null, h("b", null, score), " flags"),
     h("span", null, `${rows} × ${cols}`),
     ...(res.info || []).map(([k, v]) => h("span", { class: "muted" }, `${k}: `, h("span", { style: "color:var(--text)" }, v))),
     res.complete === true ? h("span", { class: "pill" }, "exhaustive") : res.complete === false ? h("span", { class: "pill warn" }, "stopped early") : null,
     filled ? h("span", { class: "pill fict" }, `+ ${filled.fakes.length} fictional`) : null,
+    filled && approx ? h("span", { class: "pill warn", title: "Edges that do not fully match their neighbours: the simplicity setting accepted a simpler design" },
+      `${approx} approximate`) : null,
     filled && filled.unfilled.length ? h("span", { class: "pill warn", title: filled.unfilled.map(u => `row ${u.y + 1}, column ${u.x + 1}: ${u.reason}`).join("\n") },
       `${filled.unfilled.length} gap${filled.unfilled.length > 1 ? "s" : ""} could not be filled`) : null);
-  const btnFill = gaps ? h("button", { class: "btn" + (filled ? "" : " primary"), title: "Fill every gap with a made-up flag whose edges match all its neighbours", onclick: async () => {
-    if (res.filled) { res.filled = null; mountResult(box, res); return; }
-    btnFill.disabled = true; btnFill.textContent = "Filling…";
+  const fill = async () => {
+    btnFill.disabled = true; btnFill.textContent = "Filling…"; simInput.disabled = true;
     res.filled = await Fictional.fillGaps(res.grid, {
-      level: res.strictness, tolerance: state.tolerance, params: state.appliedParams,
+      level: res.strictness, tolerance: state.tolerance, params: state.appliedParams, simplicity: rvPrefs.simplicity, cantons: rvPrefs.cantons,
       edgesOf: c => fdata(c).edges[res.strictness],
     }, (n, t) => { btnFill.textContent = `Filling… ${n}/${t}`; });
     mountResult(box, res);
+  };
+  const btnFill = gaps ? h("button", { class: "btn" + (filled ? "" : " primary"), title: "Fill every gap with a made-up flag that matches its neighbours", onclick: () => {
+    if (res.filled) { res.filled = null; mountResult(box, res); return; }
+    fill();
   } }, filled ? "Remove fictional flags" : "Fill gaps with fictional flags") : null;
+  const simLabel = v => v === 0 ? "most accurate" : v === 1 ? "simplest" : v < 0.5 ? "mostly accurate" : v === 0.5 ? "balanced" : "mostly simple";
+  const simValue = h("b", null, simLabel(rvPrefs.simplicity));
+  const simInput = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: rvPrefs.simplicity,
+    title: "Balance between fictional flags whose edges match their neighbours exactly and simpler fictional flags",
+    oninput: e => { simValue.textContent = simLabel(+e.target.value); },
+    onchange: e => { rvPrefs.simplicity = +e.target.value; if (res.filled) fill(); } });
+  const chkCanton = gaps ? h("label", { class: "check", title: "Let fictional flags have a Union Jack canton in one corner, where the edges it touches allow it" },
+    h("input", { type: "checkbox", checked: rvPrefs.cantons, onchange: e => { rvPrefs.cantons = e.target.checked; if (res.filled) fill(); } }), "Union Jack canton") : null;
+  const simBox = gaps ? h("label", { class: "check sim", title: simInput.title }, "accurate", simInput, "simple", h("span", { class: "muted" }, " · "), simValue) : null;
   const jsonOut = () => {
     if (!filled) return res.json;
     const fict = {};
-    for (const id of filled.fakes) { const f = Fictional.get(id); fict[id] = { name: f.name, design: f.design, edges: f.edges }; }
-    return { ...res.json, grid_with_fictional: grid, fictional: fict, unfilled_gaps: filled.unfilled };
+    for (const id of filled.fakes) {
+      const f = Fictional.get(id);
+      fict[id] = { name: f.name, design: f.design, edges: f.edges, exact_match: f.exact,
+                   edge_mismatch: Math.round(f.mismatch * 1000) / 1000, complexity: Math.round(f.complexity * 1000) / 1000 };
+    }
+    return { ...res.json, grid_with_fictional: grid, fictional_simplicity: rvPrefs.simplicity, fictional_cantons: rvPrefs.cantons, fictional: fict, unfilled_gaps: filled.unfilled };
   };
   const seg = h("div", { class: "seg" }, ["original", "simplified", "pixel"].map(v =>
     h("button", { "data-v": v, class: rvPrefs.style === v ? "on" : null, onclick: () => { rvPrefs.style = v; mountResult(box, res); } }, v)));
@@ -1113,7 +1132,7 @@ function mountResult(box, res) {
   } }, "Download PNG");
   const btnJson = res.json ? h("button", { class: "btn", onclick: () =>
     download((res.filename || "megaflag") + (filled ? "_fictional" : "") + ".json", new Blob([JSON.stringify(jsonOut(), null, 1)], { type: "application/json" })) }, "Download JSON") : null;
-  const bar = h("div", { class: "rv-bar" }, seg, chkCodes, chkLines, btnFill, h("span", { class: "grow" }), sizeSel, btnPng, btnJson);
+  const bar = h("div", { class: "rv-bar" }, seg, chkCodes, chkLines, btnFill, simBox, chkCanton, h("span", { class: "grow" }), sizeSel, btnPng, btnJson);
   const stage = h("div", { class: "rv-stage" });
   const pre = h("pre", null, asText(grid));
   box.append(info, bar, stage, pre);
@@ -1130,7 +1149,12 @@ function mountResult(box, res) {
       const x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
       const c = grid[y] && grid[y][x];
       const where = `<span class="tt-muted">row ${y + 1}, column ${x + 1}</span>`;
-      if (c && Fictional.isFake(c)) showTip(`<b>${esc(name(c))}</b> (fictional)<br>${esc(Fictional.get(c).kind)}, made to match its neighbours<br>${where}`, ev);
+      if (c && Fictional.isFake(c)) {
+        const f = Fictional.get(c);
+        showTip(`<b>${esc(name(c))}</b> (fictional)<br>${esc(f.kind)}<br>` +
+          (f.exact ? "edges match every neighbour" : `approximate: ${Math.round(f.mismatch * 100)}% of its shared edges differ`) +
+          `<br>simplicity: ${Math.round((1 - f.complexity) * 100)}%<br>${where}`, ev);
+      }
       else if (c) showTip(`<b>${esc(name(c))}</b> (${c})<br>${where}`, ev);
       else showTip(`<span class="tt-muted">gap</span>${filled ? "<br>could not be filled" : ""}`, ev);
     });
@@ -1160,7 +1184,8 @@ async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1)
     grid.forEach((row, y) => row.forEach((c, x) => {
       if (!Fictional.isFake(c)) return;
       const i = ctx.lineWidth;
-      for (const [colour, offset] of [["rgba(20,33,61,.95)", 0], ["rgba(255,255,255,.95)", dash]]) {
+      const dark = Fictional.get(c).exact ? "rgba(20,33,61,.95)" : "rgba(244,114,48,.95)";   // orange: approximate
+      for (const [colour, offset] of [[dark, 0], ["rgba(255,255,255,.95)", dash]]) {
         ctx.setLineDash([dash, dash]); ctx.lineDashOffset = offset; ctx.strokeStyle = colour;
         ctx.strokeRect(x * tw + i, y * th + i, tw - 2 * i, th - 2 * i);
       }
