@@ -29,7 +29,7 @@ function MegaFlagCore() {
 
   // Every tunable number of colour simplification, edge reading and matching.
   const DEFAULT_PARAMS = {
-    hueOrange: 15, hueYellow: 42, hueGreen: 72, hueBlue: 170, huePurple: 265, hueRed: 330,
+    hueOrange: 15, hueYellow: 42, hueGreen: 72, hueBlue: 180, huePurple: 265, hueRed: 330,
     lightblueLum: 0.45,   // blue brighter than this luminance -> light blue
     maroonV: 0.635,       // red darker than this value -> maroon
     pinkV: 0.75,          // red at least this bright ...
