@@ -401,6 +401,13 @@ function MegaFlagCore() {
       if (!["dfs", "bfs", "bnb"].includes(cfg.search)) throw new Error("search must be 'dfs', 'bfs' or 'bnb'");
       if (cfg.mode === "rect") { cfg.max_rows = cfg.max_rows || 5; cfg.max_cols = cfg.max_cols || 5; }
       if (!["free", "corner"].includes(cfg.rect_anchor)) throw new Error("rect_anchor must be 'free' or 'corner'");
+      // fixed: flags placed by hand, [[x, y, code], ...] in a rows x cols window with its
+      // top-left cell at (0, 0). The search keeps them and only adds flags around them.
+      if (cfg.fixed && cfg.fixed.length) {
+        if (cfg.mode !== "rect" || cfg.search !== "bnb") throw new Error("fixed flags need rect mode and bnb");
+        cfg.rect_anchor = "corner";
+        cfg.group_flags = false;          // every fixed flag keeps its own identity
+      } else cfg.fixed = null;
       this.cfg = cfg;
       this.freeRect = cfg.mode === "rect" && cfg.rect_anchor === "free";
       this.codes = Object.keys(adj).sort();
@@ -781,16 +788,26 @@ function MegaFlagCore() {
         return { placed: pl, dead: ex, open: op, size, children: 0, frontier: 0, states: nodes, best: bestScore };
       }
 
-      const t0 = this.typeOf.get(start);
-      place(cellKey(0, 0), t0);
-      counts[t0] = 1;
-      if (tcap[t0] === 1) full[t0 >> 5] |= 1 << (t0 & 31);
-      let bestScore = 1, bestPlaced = new Map(placed);
+      // the start flag at (0, 0), or every fixed flag where it was put
+      const seeds = cfg.fixed ? cfg.fixed.map(([x, y, c]) => [cellKey(y, x), this.typeOf.get(c)])
+                              : [[cellKey(0, 0), this.typeOf.get(start)]];
+      if (seeds.some(([, t]) => t === undefined)) throw new Error("a fixed flag is not in the flag set");
+      seeds.forEach(([cell, t], k) => {
+        open.delete(cell);
+        place(cell, t);
+        counts[t] += 1;
+        if (counts[t] >= tcap[t]) full[t >> 5] |= 1 << (t & 31);
+        const y = cellY(cell), x = cellX(cell);
+        if (k === 0) bbox.splice(0, 4, y, y, x, x);
+        else { bbox[0] = Math.min(bbox[0], y); bbox[1] = Math.max(bbox[1], y); bbox[2] = Math.min(bbox[2], x); bbox[3] = Math.max(bbox[3], x); }
+      });
+      const size0 = seeds.length;
+      let bestScore = size0, bestPlaced = new Map(placed);
       const alts = this._alts();
       alts.add(this._assign(placed, start));
-      this._publishBest(1);
+      this._publishBest(size0);
       let nodes = 1, stopped = false;
-      if (live) this._liveTick(() => snap(1, 1));
+      if (live) this._liveTick(() => snap(size0, size0));
 
       function rec(size) {
         if (cfg.max_flags != null && size >= cfg.max_flags) return;
@@ -860,7 +877,7 @@ function MegaFlagCore() {
           open.set(ruledOut[k][0], ruledOut[k][1]);
         }
       }
-      rec(1);
+      rec(size0);
       return this._result(bestScore, this._assign(bestPlaced, start), start, nodes, !stopped, alts.list);
     }
 
@@ -878,6 +895,7 @@ function MegaFlagCore() {
         out.push([cellX(cell), cellY(cell), order[t][taken[t] % order[t].length]]);
         taken[t] += 1;
       }
+      if (this.cfg.fixed) return out;          // positions in the window, as the fixed flags were given
       const mx = Math.min(...out.map(p => p[0])), my = Math.min(...out.map(p => p[1]));
       return out.map(([x, y, c]) => [x - mx, y - my, c]);
     }

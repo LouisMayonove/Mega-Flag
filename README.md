@@ -2,7 +2,7 @@
 
 The world's flags, tiled on a grid so that every pair of touching flags has matching edges. How big can it get?
 
-Open the page and a mega flag is made straight away. Choose which flags to use, the size of the grid and how long to search, then press **Make a mega flag**. When the search stops before the time is up, no bigger mega flag exists for those settings. **Fill the gaps** fills empty cells with flags already in the mega flag where one fits, then with made-up flags (stripes, crosses, triangles, blocks) drawn to match their neighbours. **More options** has colour matching, no size limit, a fixed start flag, the look of the flags, the gap filling, and a view of the search at work. Below the mega flag, **Explore the flags** shows how each flag's edges are read and which flags can sit next to it.
+Open the page and a mega flag is made straight away. Choose which flags to use, the size of the grid and how long to search, then press **Make a mega flag**. When the search stops before the time is up, no bigger mega flag exists for those settings. **Edit by hand** lets you place, swap or remove flags yourself (only flags that match all their neighbours are offered); **Continue the search** keeps every flag on the grid where it is and adds as many as it can around them. **Fill the gaps** fills empty cells with flags already in the mega flag where one fits, then with made-up flags (stripes, crosses, triangles, blocks) drawn to match their neighbours. **More options** has colour matching, no size limit, a fixed start flag, the look of the flags, the gap filling, and a view of the search at work. Below the mega flag, **Explore the flags** shows how each flag's edges are read and which flags can sit next to it.
 
 ## Run it
 
@@ -16,7 +16,7 @@ It is a static site: no build step, no dependencies.
 1. **Colours**: each flag is stretched to a 3:2 tile and its pixels are reduced to a palette of up to 11 colours.
 2. **Edges**: each side is read just inside the border as a sequence of colour runs. Short runs are noise; runs that narrow towards a corner (diagonals meeting there) are dropped.
 3. **Matching**: two flags can touch when the touching sides have the same colours in the same order, with the colour changes within 5% of each other.
-4. **Search**: branch and bound, from every flag in turn, in a random order for each run, on parallel Web Workers. It branches on the most constrained cell and drops branches that cannot beat the best found so far. Flags with exactly the same neighbours are searched as one.
+4. **Search**: flags placed by hand are kept where they are and the search grows around them; otherwise branch and bound, from every flag in turn, in a random order for each run, on parallel Web Workers. It branches on the most constrained cell and drops branches that cannot beat the best found so far. Flags with exactly the same neighbours are searched as one.
 5. **Gap filling**: first flags already in the mega flag, then made-up designs scored on how well their edges match and how simple they are.
 
 ## Layout

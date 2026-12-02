@@ -284,7 +284,9 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 
 /* ------------------------------------------------------------------ making a mega flag */
 let run = null;          // the current or last search
-const show = { grid: null, filled: null, cv: null, tw: 0 };
+const show = { grid: null, base: null, filled: null, cv: null, tw: 0, hand: new Set() };
+// editing by hand: show.base is the grid being edited, show.hand the cells ("x,y") placed by hand
+const edit = { on: false };
 
 function searchConfig() {
   const cfg = {
@@ -298,18 +300,25 @@ function searchConfig() {
 }
 function setStatus(html) { $("#status").innerHTML = html; }
 
-async function make(timeOverride) {
+async function make(timeOverride, fixed) {
   if (run && run.pool) run.pool.stop();
-  const adj = adjacency();
   const cfg = searchConfig();
+  if (fixed) {
+    // continue from a grid edited by hand: keep its flags where they are, with the flag set and
+    // colour matching they were placed with
+    Object.assign(cfg, { mode: "rect", max_rows: show.base.length, max_cols: show.base[0].length, fixed,
+                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set });
+  } else show.hand = new Set();
+  const adj = adjacency(cfg.strictness, cfg.flag_set);
   const probe = new core.MegaFlagSearch(cfg, adj);
-  const starts = opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
+  const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
   const watching = opt.watch;
-  const workers = watching && opt.slow > 0 ? 1 : Math.max(1, Math.min(8, Math.floor((navigator.hardwareConcurrency || 2) / 2) || 1));
+  const workers = fixed || (watching && opt.slow > 0) ? 1 : Math.max(1, Math.min(8, Math.floor((navigator.hardwareConcurrency || 2) / 2) || 1));
   const budget = timeOverride || opt.time;
   // the time is shared by the start flags; each gets its turn on one of the workers
   cfg.time_limit = Math.max(0.05, budget * workers / starts.length);
-  const me = run = { cfg, starts, results: new Array(starts.length), ties: [], tie: 0, best: null, done: 0, t0: performance.now(), budget };
+  const me = run = { cfg, starts, results: new Array(starts.length), ties: [], tie: 0, best: null, done: 0, t0: performance.now(), budget, fixed: fixed ? fixed.length : 0 };
+  leaveEdit();
   show.filled = null;
   $("#go").hidden = true; $("#stop").hidden = false;
   $("#actions").hidden = true;
@@ -377,7 +386,9 @@ const showPlacements = rafThrottle(() => { if (run && run.best) drawStage(gridOf
 function showTie() {
   const me = run, n = me.ties.length;
   show.filled = null;
-  drawStage(gridOf(me.ties[me.tie]), null);
+  me.edited = false;
+  show.base = gridOf(me.ties[me.tie]);
+  drawStage(show.base, null);
   $("#actions").hidden = false;
   $("#ties").hidden = n < 2;
   $("#tie-label").textContent = `layout ${me.tie + 1} of ${n}${n >= 24 ? "+" : ""}`;
@@ -386,15 +397,26 @@ function showTie() {
   describe();
 }
 function describe() {
-  const me = run, g = show.grid, rows = g.length, cols = g[0].length;
+  const me = run, g = show.base, rows = g.length, cols = g[0].length;
+  if (edit.on || me.edited) {
+    const n = g.flat().filter(Boolean).length;
+    setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b>, ${rows} × ${cols}, ${edit.on ? "being arranged by hand" : "arranged by hand"}.` +
+      (show.hand.size && !show.filled ? ` <span class="muted">Flags you placed have a blue dot.</span>` : "") + fillText());
+    return;
+  }
   const full = me.score === rows * cols;
   const time = me.budget >= 60 ? `${me.budget / 60} minute${me.budget > 60 ? "s" : ""}` : `${me.budget} seconds`;
-  let text = `<b>${me.score} flags</b>, ${rows} × ${cols}. `;
+  let text = `<b>${me.score} flags</b>, ${rows} × ${cols}${me.fixed ? `, keeping the ${me.fixed} flag${me.fixed > 1 ? "s" : ""} that were on the grid` : ""}. `;
   if (me.stopped) text += "You stopped the search: a bigger one may exist.";
-  else if (me.complete) text += full ? "Every cell is filled: a perfect mega flag." : "This is the biggest mega flag possible with these settings.";
+  else if (me.complete) text += full ? "Every cell is filled: a perfect mega flag."
+    : me.fixed ? `This is the most flags possible around the ${me.fixed} you kept.` : "This is the biggest mega flag possible with these settings.";
   else text += full ? "Every cell is filled: a perfect mega flag." : `The biggest found in ${time}. Search longer to try for a bigger one.`;
   if (me.ties.length > 1) text += ` There are other layouts with as many flags: use ‹ ›.`;
+  setStatus(text + fillText());
+}
+function fillText() {
   const f = show.filled;
+  let text = "";
   if (f) {
     const made = f.result.fakes.length, approx = f.result.fakes.filter(id => !Fictional.get(id).exact).length;
     const reused = f.result.reused.filter(u => f.inSearch.has(u.code)).length;
@@ -405,7 +427,7 @@ function describe() {
     if (f.added.length) text += ` <span class="note">${esc(f.added.map(name).join(", "))} also fit${f.added.length > 1 ? "" : "s"} a gap: a longer search may find a bigger mega flag.</span>`;
     if (f.result.unfilled.length) text += ` ${f.result.unfilled.length} gap${f.result.unfilled.length > 1 ? "s" : ""} could not be filled.`;
   }
-  setStatus(text);
+  return text;
 }
 
 /* the mega flag on the page */
@@ -423,11 +445,35 @@ async function drawStage(grid, filled) {
   cv.className = "mega";
   stage.replaceChildren(cv);
   show.cv = cv; show.tw = tw;
+  // a blue dot on the flags placed by hand (not in the downloaded image)
+  if (show.hand.size && !filled) {
+    const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3), r = Math.max(3, tw / 18);
+    for (const key of show.hand) {
+      const [x, y] = key.split(",").map(Number);
+      if (!grid[y] || !grid[y][x]) continue;
+      ctx.beginPath(); ctx.arc(x * tw + r + 4, y * th + r + 4, r, 0, 2 * Math.PI);
+      ctx.fillStyle = "#1f6fd1"; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = "#fff"; ctx.stroke();
+    }
+  }
+  if (edit.on) {
+    // faint cell lines, so that empty cells can be found
+    const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3);
+    ctx.strokeStyle = "rgba(20,33,61,.18)"; ctx.lineWidth = 1;
+    for (let x = 1; x < cols; x++) { ctx.beginPath(); ctx.moveTo(x * tw + .5, 0); ctx.lineTo(x * tw + .5, rows * th); ctx.stroke(); }
+    for (let y = 1; y < rows; y++) { ctx.beginPath(); ctx.moveTo(0, y * th + .5); ctx.lineTo(cols * tw, y * th + .5); ctx.stroke(); }
+  }
+  hideTip();
+  stage.classList.toggle("editing", edit.on);
+  cv.addEventListener("click", ev => {
+    if (!edit.on) return;
+    const r = cv.getBoundingClientRect();
+    openPicker(Math.floor((ev.clientX - r.left) / r.width * cols), Math.floor((ev.clientY - r.top) / r.height * rows), ev);
+  });
   cv.addEventListener("mousemove", ev => {
     const r = cv.getBoundingClientRect();
     const x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
     const c = grid[y] && grid[y][x];
-    if (!c) { showTip('<span class="tt-muted">gap</span>', ev); return; }
+    if (!c) { showTip(edit.on ? "click to put a flag here" : '<span class="tt-muted">gap</span>', ev); return; }
     if (Fictional.isFake(c)) {
       const f = Fictional.get(c);
       showTip(`<b>Made-up flag</b><br>${esc(f.kind)}<br><span class="tt-muted">${f.exact ? "matches all its neighbours" : "its edges roughly match its neighbours"}</span>`, ev);
@@ -439,10 +485,10 @@ async function drawStage(grid, filled) {
 }
 
 async function fillGaps() {
-  if (show.filled) { show.filled = null; drawStage(gridOf(run.ties[run.tie]), null); $("#fill").textContent = "Fill the gaps"; describe(); return; }
+  if (show.filled) { show.filled = null; drawStage(show.base, null); $("#fill").textContent = "Fill the gaps"; describe(); return; }
   const btn = $("#fill");
   btn.disabled = true;
-  const grid = gridOf(run.ties[run.tie]);
+  const grid = show.base;
   const result = await Fictional.fillGaps(grid, {
     level: run.cfg.strictness, tolerance: TOLERANCE, params: PARAMS, simplicity: opt.simplicity, cantons: opt.cantons,
     real: { codes: DB.sets[run.cfg.flag_set], reuse: true, allowSelf: true },
@@ -463,6 +509,80 @@ async function fillGaps() {
 async function downloadPng() {
   const cv = await renderMega(show.grid, 300, 1, show.filled);
   cv.toBlob(b => download(`mega-flag-${run.score}-flags${show.filled ? "-filled" : ""}.png`, b));
+}
+
+/* ------------------------------------------------------------------ editing by hand */
+function enterEdit() {
+  edit.on = true;
+  show.filled = null;
+  show.base = show.base.map(r => r.slice());
+  $("#actions").hidden = true; $("#editbar").hidden = false;
+  drawStage(show.base, null);
+  describe();
+}
+function leaveEdit(keep) {
+  closePicker();
+  if (!edit.on) return;
+  edit.on = false;
+  $("#editbar").hidden = true;
+  if (keep) {
+    run.edited = true;
+    $("#actions").hidden = false; $("#ties").hidden = true;
+    $("#fill").textContent = "Fill the gaps"; $("#fill").hidden = !show.base.flat().some(c => !c);
+    drawStage(show.base, null);
+    describe();
+  }
+}
+/** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
+function fitsAt(x, y) {
+  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set);
+  const used = new Set(g.flat().filter(Boolean));
+  const nbs = [];
+  for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
+    const n = g[y + dy] && g[y + dy][x + dx];
+    if (n) nbs.push([s, n]);
+  }
+  return DB.sets[run.cfg.flag_set].filter(c => !used.has(c) && adj[c] && nbs.every(([s, n]) => adj[c][s].includes(n)))
+    .sort((a, b) => name(a).localeCompare(name(b)));
+}
+function openPicker(x, y, ev) {
+  const g = show.base, cur = g[y] && g[y][x];
+  if (cur === undefined) return;
+  hideTip();
+  const box = $("#picker");
+  const list = h("div", { class: "picker-list" });
+  const fits = fitsAt(x, y);
+  const put = c => {
+    g[y][x] = c;
+    if (c) show.hand.add(x + "," + y); else show.hand.delete(x + "," + y);
+    closePicker(); drawStage(g, null); describe();
+  };
+  const fill = q => {
+    const shown = fits.filter(c => !q || name(c).toLowerCase().includes(q.toLowerCase()));
+    list.replaceChildren(...shown.map(c => h("button", { type: "button", title: name(c), onclick: () => put(c) }, flagImg(c), h("span", null, name(c)))));
+    if (!shown.length) list.append(h("p", { class: "empty" }, fits.length ? "No flag with that name fits here." :
+      "No flag fits here: it would have to match all its neighbours."));
+  };
+  const filter = h("input", { type: "search", placeholder: `Find a flag (${fits.length} fit)…`, oninput: e => fill(e.target.value) });
+  box.replaceChildren(
+    h("div", { class: "picker-head" },
+      h("b", null, cur ? name(cur) : `Row ${y + 1}, column ${x + 1}`),
+      cur ? h("button", { class: "btn small", type: "button", onclick: () => put(null) }, "Remove") : null,
+      h("button", { class: "btn small", type: "button", "aria-label": "close", onclick: closePicker }, "✕")),
+    filter, list);
+  fill("");
+  box.hidden = false;
+  const r = box.getBoundingClientRect();
+  box.style.left = Math.max(8, Math.min(ev.clientX + 10, innerWidth - r.width - 8)) + "px";
+  box.style.top = Math.max(8, Math.min(ev.clientY + 10, innerHeight - r.height - 8)) + "px";
+  if (matchMedia("(hover: hover)").matches) filter.focus();
+}
+function closePicker() { $("#picker").hidden = true; }
+function continueSearch() {
+  const fixed = [];
+  show.base.forEach((row, y) => row.forEach((c, x) => { if (c) fixed.push([x, y, c]); }));
+  if (!fixed.length) { show.hand = new Set(); make(); return; }
+  make(null, fixed);
 }
 
 /* ------------------------------------------------------------------ watching the search */
@@ -568,6 +688,20 @@ function init() {
   $("#stop").addEventListener("click", () => run && run.pool && run.pool.stop());
   $("#watch-on").addEventListener("change", e => { opt.watch = e.target.value !== "off"; opt.slow = opt.watch ? +e.target.value : 0; });
   $("#fill").addEventListener("click", fillGaps);
+  $("#edit").addEventListener("click", enterEdit);
+  $("#done").addEventListener("click", () => leaveEdit(true));
+  $("#continue").addEventListener("click", continueSearch);
+  $("#empty").addEventListener("click", () => {
+    const rows = opt.nolimit ? show.base.length : opt.rows, cols = opt.nolimit ? show.base[0].length : opt.cols;
+    show.base = Array.from({ length: rows }, () => new Array(cols).fill(null));
+    show.hand = new Set();
+    closePicker(); drawStage(show.base, null); describe();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closePicker(); });
+  document.addEventListener("mousedown", e => {
+    const p = $("#picker");
+    if (!p.hidden && !p.contains(e.target) && !(show.cv && show.cv.contains(e.target))) closePicker();
+  });
   $("#png").addEventListener("click", downloadPng);
   $("#tie-prev").addEventListener("click", () => { run.tie = (run.tie - 1 + run.ties.length) % run.ties.length; showTie(); });
   $("#tie-next").addEventListener("click", () => { run.tie = (run.tie + 1) % run.ties.length; showTie(); });

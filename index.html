@@ -49,8 +49,21 @@
       <button class="btn icon" id="tie-next" type="button" aria-label="next layout">›</button>
     </span>
     <button class="btn" id="fill" type="button">Fill the gaps</button>
+    <button class="btn" id="edit" type="button">Edit by hand</button>
     <button class="btn" id="png" type="button">Download image</button>
   </div>
+
+  <div class="editbar" id="editbar" hidden>
+    <p>Click a cell to put a flag there or to remove one. Only flags that match all their neighbours are offered.
+      <b>Continue the search</b> keeps every flag on the grid and adds as many as it can around them.</p>
+    <div class="actions">
+      <button class="btn primary" id="continue" type="button">Continue the search</button>
+      <button class="btn" id="empty" type="button">Empty the grid</button>
+      <button class="btn" id="done" type="button">Done</button>
+    </div>
+  </div>
+
+  <div class="picker" id="picker" hidden role="dialog" aria-label="Choose a flag"></div>
 
   <canvas id="watch" class="watch" hidden></canvas>
 
@@ -105,6 +118,7 @@
     <li><b>Edges.</b> Each side of a flag is read as a sequence of colours with their lengths. France's left side is all blue, its top is blue, white, red in thirds.</li>
     <li><b>Matching.</b> Two flags can touch when the touching sides have the same colours in the same order, with the colour changes at about the same places.</li>
     <li><b>Search.</b> Starting from each flag in turn, the search adds flags next to the ones already placed, each matching <i>every</i> neighbour, and keeps the biggest result. It skips any branch that cannot beat the best found so far. When it finishes before the time is up, no bigger mega flag exists.</li>
+    <li><b>By hand.</b> With <i>Edit by hand</i> you can place, swap or remove flags yourself; only flags that match all their neighbours are offered. <i>Continue the search</i> then keeps every flag on the grid where it is and adds as many as it can around them.</li>
     <li><b>Filling the gaps.</b> Gaps are filled first with flags already in the mega flag, where one fits, then with made-up flags: stripes, crosses, triangles or blocks drawn to match their neighbours.</li>
   </ol>
   <p class="muted small">Flag images: flagcdn.com (lipis/flag-icons) and Wikimedia Commons.</p>

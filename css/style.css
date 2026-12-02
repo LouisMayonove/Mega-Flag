@@ -92,6 +92,23 @@ label { font-size: .8rem; color: var(--text-2); }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 14px; margin: 8px 0 4px; }
 .ties { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--text-2); }
 
+.editbar { text-align: center; margin: 10px auto 0; max-width: 760px; padding: 12px 14px 6px; background: var(--accent-soft); border-radius: 8px; }
+.editbar p { font-size: .9rem; margin-bottom: 8px; }
+.stage.editing canvas.mega { cursor: pointer; }
+.picker {
+  position: fixed; z-index: 40; width: min(360px, calc(100vw - 16px)); max-height: min(420px, 70vh);
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--surface); border-radius: 10px; padding: 12px; box-shadow: 0 8px 30px rgba(20, 33, 61, .25);
+}
+.picker-head { display: flex; align-items: center; gap: 8px; }
+.picker-head b { flex: 1; font-size: .9rem; }
+.picker input[type=search] { width: 100%; }
+.picker-list { overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; }
+.picker-list button { border: 0; background: none; padding: 3px; border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; font: inherit; }
+.picker-list button:hover { background: var(--accent-soft); }
+.picker-list img { width: 54px; height: 36px; object-fit: fill; box-shadow: 0 0 0 1px rgba(0, 0, 0, .1); }
+.picker-list span { font-size: .68rem; line-height: 1.15; text-align: center; color: var(--text); }
+.picker .empty { font-size: .85rem; color: var(--text-2); }
 .watch { display: block; margin: 16px auto 0; max-width: 100%; height: auto; border-radius: 6px; }
 
 .more { margin: 14px auto 0; max-width: 900px; }
