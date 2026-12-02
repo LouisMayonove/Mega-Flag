@@ -5,7 +5,6 @@
 Writes
   data/flags/<code>.png   flag images (aliases such as cp -> fr resolved)
   data/db.js              flags.json, minified, as  window.MEGAFLAG_DB = {...}
-  data/gallery.js         every output/*.json search result, as window.MEGAFLAG_GALLERY
 
 The data is shipped as .js files (not fetched JSON) so that index.html also
 works when it is opened straight from disk (file://).
@@ -42,18 +41,7 @@ def main(src: Path) -> None:
         "window.MEGAFLAG_DB = " + json.dumps(db, separators=(",", ":"), ensure_ascii=False) + ";\n",
         encoding="utf-8")
 
-    gallery = []
-    for path in sorted((src / "output").glob("*.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        data["config"].setdefault("strictness", "loose")
-        data["config"].setdefault("flag_set", "iso")
-        data["file"] = path.name
-        gallery.append(data)
-    (OUT / "gallery.js").write_text(
-        "window.MEGAFLAG_GALLERY = " + json.dumps(gallery, separators=(",", ":"), ensure_ascii=False) + ";\n",
-        encoding="utf-8")
-
-    print(f"{len(db['flags'])} flags, {copied} images copied, {len(gallery)} gallery results -> {OUT}")
+    print(f"{len(db['flags'])} flags, {copied} images copied -> {OUT}")
 
 
 if __name__ == "__main__":

@@ -1,58 +1,36 @@
 # Mega Flag
 
-Tile world flags on a grid so that every pair of touching flags has matching edges. How big can it get?
+The world's flags, tiled on a grid so that every pair of touching flags has matching edges. How big can it get?
 
-This is the web version of the Python project `mega_flag`. It is a static site with no build step and no dependencies, ready for GitHub Pages.
-The app opens on the **Search** page, which works straight away with the Python defaults. A strip at its top shows what the search uses (flag set, colour strictness and edges, matching tolerance); each item links to an optional tab where you can look at that step and change its parameters:
-
-| Tab | What it shows | Parameters |
-|---|---|---|
-| **Flags** | every flag of the chosen set, as the original image, simplified, or as the stored 24×36 pixel grid; number of neighbours | flag set, colour strictness, filter, sort |
-| **Colours & edges** | original vs. simplified flag with the edge sample points, the colour runs read on each side, a table of runs per strictness level, colour share, a pixel probe and a map of the classifier (hue strip + saturation/value square) | all hue / saturation / value thresholds, number of samples, insets, shortest run, shortest partial edge, dropping corner wedges, plus re-extracting all flags with them |
-| **Matching** | the neighbours on each side of a flag, a side-by-side comparison of two edges with the tolerance bands, the distribution of neighbour counts, and groups of interchangeable flags | boundary tolerance, self matches |
-| **Search** (main page) | progress, a live view of the running search (the grid each worker is on, the best mega flag so far, a chart you can click to look back), an optional slow motion that shows every step, the best score from each start flag, and the resulting mega flag (original / simplified / pixel, PNG and JSON download, ‹ › to switch between mega flags with the same flag count, up to 24 per start flag; a random flag order drawn for every run, so runs stopped early explore different mega flags, with a seed to repeat one), and a button that fills the gaps: first with real flags used again where one matches every neighbour (green dotted outline), then with fictional flags (dark dotted outline, orange when the edges only approximately match), with a slider that balances accurate edges against simple designs and an optional Union Jack canton | mode (rect / center), algorithm (dfs / bfs / bnb), rectangle or bounding box and its position, live view and slow motion, max states, time limit, max flags, start flags, pruning, grouping, workers |
-| **Gallery** | the results saved by the Python program (`output/*.json`) | load any of them into the search |
-
-`js/core.js` is a line-by-line port of `flag_db.py`, `adjacency.py` and `megaflag.py`. It was checked against the Python and gives:
-the same pixel classification (float32 arithmetic included), the same edge runs, the same adjacency at all three strictness levels, and the same dfs / bfs / bnb results (score, arrangement and number of states) when rect mode uses the "first flag in corner" option.
-
-One difference is on purpose. In rect mode `megaflag.py` pins the first flag to the top-left cell, so it misses mega flags with a gap there. By default the web version lets the mega flag sit anywhere in the rectangle: the start flag can be anywhere in it, and the height and width of the mega flag are checked as flags are placed. Choose "first flag in corner" to get the Python behaviour.
-
-The search runs in parallel Web Workers.
+Open the page and a mega flag is made straight away. Choose which flags to use, the size of the grid and how long to search, then press **Make a mega flag**. When the search stops before the time is up, no bigger mega flag exists for those settings. **Fill the gaps** fills empty cells with flags already in the mega flag where one fits, then with made-up flags (stripes, crosses, triangles, blocks) drawn to match their neighbours. **More options** has colour matching, no size limit, a fixed start flag, the look of the flags, the gap filling, and a view of the search at work. Below the mega flag, **Explore the flags** shows how each flag's edges are read and which flags can sit next to it.
 
 ## Run it
 
-- **GitHub Pages**: push the repository, then go to *Settings → Pages → Deploy from a branch*, and pick the branch and folder `/ (root)`.
-- **Locally**: `python -m http.server` in this folder, then open http://localhost:8000.
+- **Online**: on GitHub Pages (Settings → Pages → deploy from the main branch, root folder).
+- **Locally**: `python -m http.server` in this folder, then open http://localhost:8000. Opening `index.html` straight from disk also works, but the browser then hides image pixels, so "as the matching sees them" uses a coarser picture of each flag.
 
-You can also open `index.html` straight from disk. Browsers then block reading image pixels, so the simplified views use the stored pixel grid and re-extraction is turned off.
+It is a static site: no build step, no dependencies.
 
-## Update the data
+## How it works
 
-After rebuilding `data/flags.json` with the Python project (`uv run flag_db.py`), run:
-
-```
-python tools/build_data.py "path/to/mega_flag"
-```
-
-This copies the flag images to `data/flags/`, the database to `data/db.js`, and the saved results to `data/gallery.js`. Then, from the Python project's folder:
-
-```
-uv run python "path/to/Mega-Flag/tools/shallow_edges.py" .
-```
-
-This reads every edge again at half the inset into `data/shallow.js`. The app compares the two readings to drop *corner wedges*: a short run at the end of an edge that narrows towards the border, like the rays of the Seychelles flag converging on a corner. It is on by default and can be turned off (the Python reading) under Colours & edges → Edge reading.
+1. **Colours**: each flag is stretched to a 3:2 tile and its pixels are reduced to a palette of up to 11 colours.
+2. **Edges**: each side is read just inside the border as a sequence of colour runs. Short runs are noise; runs that narrow towards a corner (diagonals meeting there) are dropped.
+3. **Matching**: two flags can touch when the touching sides have the same colours in the same order, with the colour changes within 5% of each other.
+4. **Search**: branch and bound, from every flag in turn, in a random order for each run, on parallel Web Workers. It branches on the most constrained cell and drops branches that cannot beat the best found so far. Flags with exactly the same neighbours are searched as one.
+5. **Gap filling**: first flags already in the mega flag, then made-up designs scored on how well their edges match and how simple they are.
 
 ## Layout
 
 ```
-index.html          page
+index.html          the page
 css/style.css       styles
-js/core.js          algorithms (no DOM), also the Web Worker code
-js/app.js           user interface and visualisations
-data/               flag images, database and gallery (generated)
-tools/build_data.py imports the data from the Python project
-tools/shallow_edges.py edges at half the inset, for dropping corner wedges
+js/core.js          colours, edges, matching and the search (no DOM; also the Web Worker code)
+js/fictional.js     made-up flags for the gaps
+js/app.js           the page's behaviour
+data/db.js          the flags: names, sets, edges and a small pixel grid of each
+data/shallow.js     every edge read a second time, closer to the border (to spot corner wedges)
+data/flags/         flag images
+tools/              scripts that rebuild data/ from the flag images
 ```
 
 Flag images: [flagcdn.com](https://flagcdn.com) (lipis/flag-icons) and Wikimedia Commons.

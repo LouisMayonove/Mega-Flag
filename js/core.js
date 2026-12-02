@@ -1,7 +1,7 @@
-/* Mega Flag core: a JavaScript port of the Python project
- *   flag_db.py    colour simplification + edge extraction   (classify, extractFlag)
- *   adjacency.py  edge matching                              (edgesMatch, buildAdjacency)
- *   megaflag.py   the search (dfs / bfs / bnb)               (MegaFlagSearch)
+/* Mega Flag core
+ *   colour simplification + edge extraction   (classify, extractFlag)
+ *   edge matching                              (edgesMatch, buildAdjacency)
+ *   the search (dfs / bfs / bnb)               (MegaFlagSearch)
  *
  * Everything lives inside one function so that it can be turned into a Web
  * Worker from its own source text (MegaFlagCore.toString()), which also works
@@ -10,7 +10,7 @@
 function MegaFlagCore() {
   "use strict";
 
-  const SIDES = ["top", "right", "bottom", "left"];          // SIDE_ORDER in megaflag.py
+  const SIDES = ["top", "right", "bottom", "left"];          
   const OPPOSITE = { top: "bottom", bottom: "top", left: "right", right: "left" };
   const DIRS = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };  // (dx, dy)
   const OFFSETS = SIDES.map(s => [DIRS[s][1], DIRS[s][0]]);   // (dy, dx)
@@ -27,7 +27,7 @@ function MegaFlagCore() {
   };
   const LEVELS = Object.keys(STRICTNESS);
 
-  // Every tunable number of flag_db.py / adjacency.py, with the Python defaults.
+  // Every tunable number of colour simplification, edge reading and matching.
   const DEFAULT_PARAMS = {
     hueOrange: 15, hueYellow: 42, hueGreen: 72, hueBlue: 170, huePurple: 265, hueRed: 330,
     lightblueLum: 0.45,   // blue brighter than this luminance -> light blue
@@ -43,8 +43,8 @@ function MegaFlagCore() {
     minRun: 0.035,        // runs shorter than this are noise
     minPartial: 1 / 3,    // a partly transparent edge must be solid on this much
     gridH: 24, gridW: 36,
-    tolerance: 0.05,      // BOUNDARY_TOLERANCE of adjacency.py
-    cornerWedges: 1,      // web only (Python: 0): drop runs that are wedges converging on a corner
+    tolerance: 0.05,      // how far colour boundaries of two matching edges may be apart
+    cornerWedges: 1,      // drop runs that are wedges converging on a corner
   };
 
   function fold(name, level) {
@@ -59,7 +59,7 @@ function MegaFlagCore() {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Colour simplification (flag_db.classify, one pixel at a time)     */
+  /* Colour simplification (one pixel at a time)                       */
   /* ---------------------------------------------------------------- */
   const I = Object.fromEntries(NAMES.map((n, i) => [n, i]));
 
@@ -117,7 +117,7 @@ function MegaFlagCore() {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Edge extraction (flag_db.to_runs / finish_edge / analyse)         */
+  /* Edge extraction (runs, partial edges, whole flags)                */
   /* ---------------------------------------------------------------- */
   function toRuns(samples, minRun) {
     const n = samples.length;
@@ -261,7 +261,7 @@ function MegaFlagCore() {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Edge matching (adjacency.py)                                      */
+  /* Edge matching                                                     */
   /* ---------------------------------------------------------------- */
   function crop(runs, end, tol) {
     const out = runs.filter(([, s]) => s < end - 1e-9).map(([c, s, e]) => [c, s, Math.min(e, end)]);
@@ -302,7 +302,7 @@ function MegaFlagCore() {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Bitsets (Python ints as bitmasks -> Uint32Array)                  */
+  /* Bitsets (Uint32Array)                                             */
   /* ---------------------------------------------------------------- */
   function popcount32(x) {
     x -= (x >>> 1) & 0x55555555;
@@ -335,7 +335,7 @@ function MegaFlagCore() {
   function bsWith(a, i) { const o = a.slice(); o[i >> 5] |= 1 << (i & 31); return o; }
 
   /* ---------------------------------------------------------------- */
-  /* Search (megaflag.py)                                              */
+  /* Search                                                            */
   /* ---------------------------------------------------------------- */
   // cells are integer keys: row-major order == numeric order
   const OFF = 1 << 12, STRIDE = 1 << 13;
@@ -351,7 +351,7 @@ function MegaFlagCore() {
   }
 
   // State hashing: s = sum(zflag[i] * hx^x * hy^y) mod p, twice (two ~2^26 primes,
-  // so products stay exact in doubles). Shift invariant, as in megaflag.py.
+  // so products stay exact in doubles). Shift invariant.
   function isPrime(n) {
     if (n < 2) return false;
     for (let d = 2; d * d <= n; d++) if (n % d === 0) return false;
@@ -389,7 +389,7 @@ function MegaFlagCore() {
     max_flags: null, max_rows: null, max_cols: null, starts: null, prune: true, group_flags: true,
     // rect mode: "free" = the start flag may be anywhere, the mega flag only has to fit in
     // a rows x cols window (from its highest to its lowest flag, its leftmost to its
-    // rightmost); "corner" = the start flag is pinned to the top-left cell, as in megaflag.py
+    // rightmost); "corner" = the start flag is pinned to the top-left cell
     rect_anchor: "free",
   };
 
@@ -510,7 +510,7 @@ function MegaFlagCore() {
     searchFrom(start) {
       if (!this.typeOf.has(start)) throw new Error(`start flag '${start}' is not in the flag set`);
       const t0 = Date.now();
-      // random order (web only): cfg.seed set -> the flags at each step, and which flag of a group
+      // random order: cfg.seed set -> the flags at each step, and which flag of a group
       // of interchangeable flags is used, are tried in an order drawn from the seed and the start
       // flag, so runs with different seeds explore different parts of the search when they are
       // stopped early. The result of a complete search is the same size either way.
@@ -529,7 +529,7 @@ function MegaFlagCore() {
 
     /** Other mega flags with the best score, found on the way (up to ALT_CAP, the best one first).
      *  Branch and bound only keeps exploring branches that can at most equal the best when
-     *  cfg.find_ties is on (web only), and stops doing so once ALT_CAP are found. */
+     *  cfg.find_ties is on, and stops doing so once ALT_CAP are found. */
     _alts() {
       const list = [], keys = new Set();
       return {
@@ -864,7 +864,7 @@ function MegaFlagCore() {
       return this._result(bestScore, this._assign(bestPlaced, start), start, nodes, !stopped, alts.list);
     }
 
-    /** Types -> real flags (megaflag._assign). Returns [[x, y, code], ...] from (0, 0). */
+    /** Types -> real flags. Returns [[x, y, code], ...] from (0, 0). */
     _assign(placed, start) {
       const order = this.types.map(g => g.slice());
       const t0 = this.typeOf.get(start);
@@ -893,7 +893,7 @@ function MegaFlagCore() {
     return out;
   }
 
-  /** Result placements -> grid of rows (null = gap), like megaflag.save(). */
+  /** Result placements -> grid of rows (null = gap). */
   function toGrid(res) {
     const grid = Array.from({ length: res.rows }, () => Array(res.cols).fill(null));
     for (const [x, y, c] of res.placements) grid[y][x] = c;
