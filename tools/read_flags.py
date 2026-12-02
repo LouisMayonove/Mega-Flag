@@ -95,7 +95,7 @@ def main() -> None:
         flag_db.EDGE_INSET, flag_db.MIN_RUN = inset, min_run
         new = flag_db.analyse(img)
         new["original_aspect"] = aspect
-        if new["edges"] != f["edges"]:
+        if new["edges"] != f.get("edges"):
             changed.append(code)
         f.update(new)
         if not new["shaped"]:
