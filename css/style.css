@@ -305,3 +305,27 @@ pre.cli {
 .pipe-step.here { cursor: default; background: var(--accent-soft); border-color: var(--accent); }
 .pipe-arrow { align-self: center; color: var(--text-2); font-size: 1.1rem; }
 @media (max-width: 760px) { .pipe-arrow { display: none; } }
+
+/* ------------------------------------------------------------- reset buttons, pending parameters */
+.param-group h4 { display: flex; justify-content: space-between; align-items: center; }
+.reset-link {
+  font: inherit; font-size: .75rem; text-transform: none; letter-spacing: 0; font-weight: 500;
+  border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 2px;
+}
+.reset-link:hover { text-decoration: underline; }
+h3 .reset-link { margin-left: auto; }
+.plabel { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.reset-one {
+  border: 0; background: none; cursor: pointer; color: var(--accent); font-size: .9rem; line-height: 1;
+  padding: 0 3px; border-radius: 4px; visibility: hidden;
+}
+.reset-one:hover { background: var(--accent-soft); }
+.param.changed .reset-one { visibility: visible; }
+.param.pending label::after {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent-2); margin-left: 5px; vertical-align: middle;
+}
+.pending-note {
+  background: #fdf0e8; border: 1px solid #f6c7ab; color: #6b2f0f; border-radius: 8px;
+  padding: 8px 10px; font-size: .8rem; margin-bottom: 12px;
+}

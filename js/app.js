@@ -70,6 +70,7 @@ const state = {
   strictness: "loose",
   params: { ...DEFAULT_PARAMS },
   paramsVersion: 0,
+  appliedParams: { ...DEFAULT_PARAMS },   // parameters the edges in use were extracted with
   custom: null,        // re-extracted flag data {code: {edges, colors, grid}} or null
   customId: 0,
   customDiff: 0,
@@ -500,35 +501,39 @@ let colourView = null;   // {code, data, cls, shaped, extraction}
 function initColours() {
   const box = $("#c-params");
   for (const [title, items] of PARAM_SPEC) {
-    const grp = h("div", { class: "param-group" }, h("h4", null, title));
+    const grp = h("div", { class: "param-group" });
+    const groupReset = h("button", { class: "reset-link", title: "Reset this group to the Python defaults",
+      onclick: () => grp.querySelectorAll(".param").forEach(r => r._set(DEFAULT_PARAMS[r.dataset.key])) }, "↺ reset group");
+    grp.append(h("h4", null, h("span", null, title), groupReset));
+    grp._reset = groupReset;
     for (const [key, label, min, max, step] of items) {
       const range = h("input", { type: "range", min, max, step, value: state.params[key] });
       const num = h("input", { type: "number", min, max, step, value: +state.params[key].toFixed(4) });
-      const row = h("div", { class: "param", "data-key": key }, h("label", null, label), num, range);
+      const reset = h("button", { class: "reset-one", title: `Reset to the Python default (${+DEFAULT_PARAMS[key].toFixed(4)})` }, "↺");
+      const row = h("div", { class: "param", "data-key": key }, h("div", { class: "plabel" }, h("label", null, label), reset), num, range);
       const set = v => {
         if (!isFinite(v)) return;
         state.params[key] = v;
         range.value = v; num.value = +(+v).toFixed(4);
-        row.classList.toggle("changed", Math.abs(v - DEFAULT_PARAMS[key]) > 1e-9);
         state.paramsVersion++;
+        updateParamUI();
         paramsChanged();
       };
       range.addEventListener("input", () => set(+range.value));
       num.addEventListener("change", () => set(+num.value));
+      reset.addEventListener("click", () => set(DEFAULT_PARAMS[key]));
       row._set = set;
       grp.append(row);
     }
     box.append(grp);
   }
   $("#c-reset").addEventListener("click", () => {
-    $$("#c-params .param").forEach(r => { const k = r.dataset.key; state.params[k] = DEFAULT_PARAMS[k]; r._set(DEFAULT_PARAMS[k]); });
+    $$("#c-params .param").forEach(r => r._set(DEFAULT_PARAMS[r.dataset.key]));
+    if (state.custom) revertToReference();
   });
   $("#c-apply").addEventListener("click", reextractAll);
-  $("#c-revert").addEventListener("click", () => {
-    state.custom = null; state.customId++;
-    $("#c-apply-msg").textContent = "Back to the reference database built by Python.";
-    updateSourceBadge(); tileCache.clear(); invalidate();
-  });
+  $("#c-revert").addEventListener("click", revertToReference);
+  updateParamUI();
   $("#c-flag").addEventListener("change", e => selectFlag(e.target.value));
   const step = d => {
     const codes = [...$("#c-flag").options].map(o => o.value);
@@ -541,6 +546,37 @@ function initColours() {
   for (const id of ["#c-orig", "#c-simp"]) {
     $(id).addEventListener("mousemove", onProbe);
   }
+}
+function revertToReference() {
+  state.custom = null; state.customId++;
+  state.appliedParams = { ...DEFAULT_PARAMS };
+  $("#c-apply-msg").textContent = "Back to the reference database built by Python.";
+  updateSourceBadge(); updateParamUI(); tileCache.clear(); invalidate();
+}
+const differs = (a, b) => Math.abs(a - b) > 1e-9;
+/** parameters moved since the edges in use were extracted (preview only) */
+const pendingParams = () => Object.keys(DEFAULT_PARAMS).filter(k => k !== "tolerance" && differs(state.params[k], state.appliedParams[k]));
+function updateParamUI() {
+  for (const row of $$("#c-params .param")) {
+    const k = row.dataset.key;
+    row.classList.toggle("changed", differs(state.params[k], DEFAULT_PARAMS[k]));
+    row.classList.toggle("pending", differs(state.params[k], state.appliedParams[k]));
+  }
+  for (const grp of $$("#c-params .param-group")) grp._reset.hidden = !grp.querySelector(".param.changed");
+  const anyChanged = Object.keys(DEFAULT_PARAMS).some(k => k !== "tolerance" && differs(state.params[k], DEFAULT_PARAMS[k]));
+  $("#c-reset").disabled = !anyChanged && !state.custom;
+  const pending = pendingParams();
+  const note = $("#c-pending");
+  note.hidden = !pending.length;
+  if (pending.length) {
+    note.innerHTML = `<b>Preview only.</b> ${pending.length} parameter${pending.length > 1 ? "s" : ""} changed (marked with a dot). ` +
+      `The flag on the left uses them, but matching and search still use the ${state.custom ? "previously re-extracted" : "reference"} edges. ` +
+      `Re-extract all flags (about 15 s) to use the new parameters.`;
+  }
+  const apply = $("#c-apply");
+  if (canRead !== false) apply.disabled = !pending.length;
+  apply.textContent = pending.length ? "Re-extract all flags with these parameters" : "Edges are up to date with these parameters";
+  if (state.tab === "search") renderPipe();
 }
 const paramsChanged = rafThrottle(() => {
   dirty.add("flags"); dirty.add("gallery"); dirty.add("search");
@@ -794,8 +830,10 @@ async function reextractAll() {
     if (done % 8 === 0) { bar.firstElementChild.style.width = (done / ALL_CODES.length * 100) + "%"; msg.textContent = `Re-extracting… ${done}/${ALL_CODES.length}`; await sleep(0); }
   }
   state.custom = custom; state.customId++; state.customDiff = diff;
+  state.appliedParams = { ...state.params };
   tileCache.clear();
-  bar.hidden = true; btn.disabled = false;
+  bar.hidden = true;
+  updateParamUI();
   msg.textContent = `${ALL_CODES.length} flags re-extracted in ${((performance.now() - t0) / 1000).toFixed(1)} s. ` +
     `${diff} of ${ALL_CODES.length * 12} edges (sides × strictness levels) differ from the reference database. Matching and search now use these edges.`;
   updateSourceBadge();
@@ -811,10 +849,19 @@ function initMatching() {
   tol.addEventListener("input", () => {
     state.tolerance = +tol.value;
     $("#m-tol-v").textContent = state.tolerance.toFixed(3);
-    renderMatchingDebounced(); dirty.add("flags"); dirty.add("search");
+    updateMatchReset(); renderMatchingDebounced(); dirty.add("flags"); dirty.add("search");
   });
-  $("#m-self").addEventListener("change", e => { state.allowSelf = e.target.checked; invalidate(); });
+  $("#m-self").addEventListener("change", e => { state.allowSelf = e.target.checked; updateMatchReset(); invalidate(); });
+  $("#m-reset").addEventListener("click", () => {
+    state.tolerance = DEFAULT_PARAMS.tolerance; state.allowSelf = true;
+    tol.value = state.tolerance; $("#m-self").checked = true;
+    updateMatchReset(); invalidate();
+  });
+  updateMatchReset();
   $("#m-flag").addEventListener("change", e => selectFlag(e.target.value));
+}
+function updateMatchReset() {
+  $("#m-reset").disabled = !differs(state.tolerance, DEFAULT_PARAMS.tolerance) && state.allowSelf;
 }
 const renderMatchingDebounced = debounce(() => renderMatching(), 60);
 
@@ -1109,6 +1156,15 @@ function initSearch() {
   $("#s-run").addEventListener("click", runSearch);
   $("#s-stop").addEventListener("click", () => sState.running && sState.running.stop());
   $("#a-record").addEventListener("click", recordAnimation);
+  $("#s-reset").addEventListener("click", () => {
+    sState.mode = "rect"; sState.search = "dfs";
+    setSeg("s-mode", "rect"); setSeg("s-search", "dfs");
+    syncModeFields(true);
+    $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
+    $("#s-reuse").checked = false; $("#s-prune").checked = true; $("#s-group").checked = true;
+    $("#s-workers").value = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2));
+    updateCli();
+  });
   syncModeFields(false);
 }
 function syncModeFields(modeChanged) {
@@ -1157,13 +1213,13 @@ function renderPipe() {
   const adj = setAdj(), codes = setCodes();
   let links = 0;
   for (const c of codes) for (const sd of SIDES) links += adj[c][sd].length;
-  const changed = Object.keys(DEFAULT_PARAMS).some(k => k !== "tolerance" && Math.abs(state.params[k] - DEFAULT_PARAMS[k]) > 1e-9);
+  const changed = pendingParams().length > 0;
   const tolCustom = Math.abs(state.tolerance - DEFAULT_PARAMS.tolerance) > 1e-9 || !state.allowSelf;
   const steps = [
     ["flags", "1 · Flags", `<b>${state.set}</b> set, ${codes.length} flags`, false],
     ["colours", "2 · Colours & edges", `<b>${state.strictness}</b> strictness (${LEVEL_INFO[state.strictness]}), ` +
       (state.custom ? "<b>edges re-extracted in the browser</b>" : "edges from the Python database") +
-      (changed && !state.custom ? " · changed parameters not applied yet" : ""), !!state.custom],
+      (changed ? " · <b>changed colour parameters not applied yet</b>" : ""), !!state.custom || changed],
     ["matching", "3 · Matching", `tolerance <b>${state.tolerance.toFixed(3)}</b>${state.allowSelf ? "" : ", no self matches"} → ${fmt(Math.floor(links / 2))} matching pairs`, tolCustom],
   ];
   const box = $("#s-pipe");
