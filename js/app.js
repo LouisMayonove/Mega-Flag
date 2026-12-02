@@ -1103,8 +1103,15 @@ function mountResult(box, res) {
   const grid = filled ? filled.grid : res.grid;
   const approx = filled ? filled.fakes.filter(id => !Fictional.get(id).exact).length : 0;
   const reusedAt = new Set(filled ? filled.reused.map(u => u.y + "," + u.x) : []);
+  const nav = res.nav;
+  const navBox = nav ? h("span", { class: "tie-nav", title: "Other mega flags with the same number of flags, found by the search (from this start flag and the others). " +
+      "Branch and bound skips branches that can only equal the best, so there may be more." },
+    h("button", { class: "btn small", onclick: () => nav.go(nav.k - 1), "aria-label": "previous solution" }, "‹"),
+    h("span", null, `solution ${nav.k + 1} of ${nav.n}`),
+    h("button", { class: "btn small", onclick: () => nav.go(nav.k + 1), "aria-label": "next solution" }, "›")) : null;
   const info = h("div", { class: "rv-info" },
     h("span", null, h("b", null, score), " flags"),
+    navBox,
     h("span", null, `${rows} × ${cols}`),
     ...(res.info || []).map(([k, v]) => h("span", { class: "muted" }, `${k}: `, h("span", { style: "color:var(--text)" }, v))),
     res.complete === true ? h("span", { class: "pill" }, "exhaustive") : res.complete === false ? h("span", { class: "pill warn" }, "stopped early") : null,
@@ -1239,7 +1246,8 @@ async function renderMega(grid, style, tw, strictness, labels, lines, scale = 1,
 /* ------------------------------------------------------------------ */
 /* TAB 4: search                                                       */
 /* ------------------------------------------------------------------ */
-const sState = { mode: "rect", search: "bnb", anchor: "free", running: null, results: [], starts: [], shown: -1, cfg: null, meta: null };
+const sState = { mode: "rect", search: "bnb", anchor: "free", running: null, results: [], starts: [], shown: -1, cfg: null, meta: null,
+                 ties: [], tie: -1 };   // ties: distinct mega flags with the best score, [{i (start index), placements}]
 function segValue(id, onChange) {
   $$(`#${id} button`).forEach(b => b.addEventListener("click", () => {
     $$(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
@@ -1263,7 +1271,7 @@ function initSearch() {
     setSeg("s-mode", "rect"); setSeg("s-search", "bnb"); setSeg("s-anchor", "free");
     syncModeFields(true);
     $("#s-states").value = 20000; $("#s-time").value = ""; $("#s-maxflags").value = ""; $("#s-starts").value = "";
-    $("#s-prune").checked = true; $("#s-group").checked = true;
+    $("#s-prune").checked = true; $("#s-group").checked = true; $("#s-ties").checked = true;
     $("#s-live").checked = true; $("#s-slow").value = "0";
     $("#s-workers").value = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2));
     updateCli();
@@ -1291,7 +1299,7 @@ function getCfg() {
     reuse_flags: false, max_states: ms ? ms : null, time_limit: numOrNull($("#s-time").value) || null,
     max_flags: numOrNull($("#s-maxflags").value), max_rows: numOrNull($("#s-rows").value), max_cols: numOrNull($("#s-cols").value),
     starts: starts.length ? starts : null, workers: Math.max(1, numOrNull($("#s-workers").value) || 1),
-    prune: $("#s-prune").checked, group_flags: $("#s-group").checked, verbose: false,
+    prune: $("#s-prune").checked, group_flags: $("#s-group").checked, find_ties: $("#s-ties").checked, verbose: false,
   };
 }
 function updateCli() {
@@ -1309,6 +1317,7 @@ function updateCli() {
   let txt = parts.join(" ");
   const notes = [];
   if (c.mode === "rect" && c.rect_anchor === "free") notes.push("# rectangle 'anywhere' is web-only: megaflag.py pins the first flag to the top-left cell");
+  if (c.search === "bnb" && c.find_ties) notes.push("# tied solutions: web only, megaflag.py keeps the first mega flag it finds");
   if (c.search === "bnb" && !c.prune) notes.push("# prune=False: set Config(prune=False) in Python (no CLI flag)");
   if (Math.abs(state.tolerance - DEFAULT_PARAMS.tolerance) > 1e-9) notes.push(`# boundary tolerance ${state.tolerance}: set BOUNDARY_TOLERANCE in adjacency.py and rebuild`);
   if (!state.allowSelf) notes.push("# self matches off: set ALLOW_SELF = False in adjacency.py and rebuild");
@@ -1356,7 +1365,7 @@ async function runSearch() {
   const starts = cfg.starts || probeSearch.defaultStarts();
   const unknown = starts.filter(c => !adj[c]);
   if (unknown.length) { searchStatus(`These start flags are not in the set '${state.set}': ${unknown.join(", ")}`); return; }
-  sState.cfg = cfg; sState.starts = starts; sState.results = new Array(starts.length); sState.shown = -1;
+  sState.cfg = cfg; sState.starts = starts; sState.results = new Array(starts.length); sState.shown = -1; sState.ties = []; sState.tie = -1;
   sState.meta = { set: state.set, strictness: state.strictness, tolerance: state.tolerance, allowSelf: state.allowSelf, custom: !!state.custom };
   $("#s-run").disabled = true; $("#s-stop").disabled = false;
   const t0 = performance.now();
@@ -1404,7 +1413,20 @@ async function runSearch() {
   const allComplete = sState.results.every(r => r && r.complete);
   searchStatus(`${ok ? "Done" : "Stopped"}: ${done}/${starts.length} start flags in ${secs} s. Biggest mega flag: ${best.score} flags, ` +
     `${best.rows}×${best.cols}, start ${best.start}${ok && allComplete ? " (exhaustive)" : " (capped search)"}.`);
+  collectTies(best.score);
   showStartResult(sState.results.indexOf(best));
+}
+/** Every distinct mega flag with the best score, from all start flags, in start order. */
+function collectTies(score) {
+  const ties = [], seen = new Set();
+  sState.results.forEach((r, i) => {
+    if (!r || r.score !== score) return;
+    for (const pl of r.alts || [r.placements]) {
+      const k = core.placementKey(pl);
+      if (!seen.has(k)) { seen.add(k); ties.push({ i, placements: pl }); }
+    }
+  });
+  sState.ties = ties;
 }
 /** first start (in start order) with the highest score, like megaflag.run() */
 function bestResult() {
@@ -1434,22 +1456,33 @@ function drawStartChart() {
     h("span", null, h("i", { style: "background:var(--accent-2)" }), "shown below"));
   box.append(legend);
 }
-function showStartResult(i) {
-  const res = sState.results[i];
-  if (!res) return;
-  sState.shown = i;
+function showStartResult(i, tie) {
+  const r = sState.results[i];
+  if (!r) return;
+  if (tie == null) tie = sState.ties.findIndex(t => t.i === i);
+  sState.shown = i; sState.tie = tie;
   drawStartChart();
   const cfg = sState.cfg, meta = sState.meta;
+  // one of the tied mega flags of this start, or its own best
+  const placements = tie >= 0 ? sState.ties[tie].placements : r.placements;
+  const res = { ...r, placements };
+  if (cfg.mode !== "rect") {
+    res.cols = Math.max(...placements.map(p => p[0])) + 1;
+    res.rows = Math.max(...placements.map(p => p[1])) + 1;
+  }
   const grid = core.toGrid(res);
+  const n = sState.ties.length;
+  const nav = tie >= 0 && n > 1 ? { k: tie, n, score: res.score, go: k => { const t = sState.ties[(k + n) % n]; showStartResult(t.i, (k + n) % n); } } : null;
   const used = [...new Set(res.placements.map(p => p[2]))].sort();
   const json = {
     config: { ...cfg, verbose: false }, score: res.score, rows: res.rows, cols: res.cols, start: res.start,
     complete: res.complete, grid, names: Object.fromEntries(used.map(c => [c, name(c)])),
+    ...(nav ? { tied_solution: tie + 1, tied_solutions_found: n } : {}),
     web: { boundary_tolerance: meta.tolerance, allow_self: meta.allowSelf, edges: meta.custom ? "re-extracted in browser" : "reference" },
   };
   mountResult($("#s-result"), {
-    grid, strictness: meta.strictness, complete: res.complete, json,
-    filename: `megaflag_${meta.set}_${meta.strictness}_${cfg.mode}_${cfg.search}${cfg.reuse_flags ? "_reuse" : ""}`,
+    grid, strictness: meta.strictness, complete: res.complete, json, nav,
+    filename: `megaflag_${meta.set}_${meta.strictness}_${cfg.mode}_${cfg.search}${cfg.reuse_flags ? "_reuse" : ""}${nav ? "_" + (tie + 1) : ""}`,
     info: [["start", `${name(res.start)} (${res.start})`], ["states", fmt(res.states)], ["set", meta.set], ["strictness", meta.strictness]],
   });
 }
@@ -1685,7 +1718,7 @@ function loadIntoSearch(c) {
   $("#s-rows").value = c.max_rows ?? ""; $("#s-cols").value = c.max_cols ?? "";
   $("#s-states").value = c.max_states ?? 0; $("#s-time").value = c.time_limit ?? "";
   $("#s-maxflags").value = c.max_flags ?? ""; $("#s-starts").value = (c.starts || []).join(" ");
-  $("#s-prune").checked = c.prune !== false; $("#s-group").checked = c.group_flags !== false;
+  $("#s-prune").checked = c.prune !== false; $("#s-group").checked = c.group_flags !== false; $("#s-ties").checked = !!c.find_ties;
   dirty.add("flags"); dirty.add("colours"); dirty.add("matching"); dirty.add("gallery");
   showTab("search");
   invalidate("search");

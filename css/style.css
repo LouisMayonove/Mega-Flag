@@ -259,6 +259,8 @@ pre.cli {
 .result-view canvas { display: inline-block; max-width: none; image-rendering: auto; }
 .result-view .rv-info { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 8px; }
 .result-view .rv-info b { font-size: 1.15rem; }
+.result-view .tie-nav { display: inline-flex; align-items: center; gap: 6px; }
+.result-view .tie-nav .btn { padding: 0 9px; line-height: 1.5; font-size: 1rem; }
 .result-view pre { background: var(--surface-2); padding: 8px 10px; border-radius: 8px; font-size: .78rem; overflow: auto; margin: 10px 0 0; }
 .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; background: var(--accent-soft); color: #134a8a; }
 .pill.warn { background: #fde7da; color: #8a3b12; }

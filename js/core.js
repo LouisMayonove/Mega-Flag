@@ -343,6 +343,12 @@ function MegaFlagCore() {
   const cellY = k => Math.floor(k / STRIDE) - OFF;
   const cellX = k => (k % STRIDE) - OFF;
   const DEAD = -1;
+  const ALT_CAP = 24;      // tied mega flags kept per start flag
+  /** A mega flag's identity: its flags and their positions, wherever it sits. */
+  function placementKey(pl) {
+    const mx = Math.min(...pl.map(p => p[0])), my = Math.min(...pl.map(p => p[1]));
+    return pl.map(([x, y, c]) => `${x - mx},${y - my},${c}`).sort().join(";");
+  }
 
   // State hashing: s = sum(zflag[i] * hx^x * hy^y) mod p, twice (two ~2^26 primes,
   // so products stay exact in doubles). Shift invariant, as in megaflag.py.
@@ -490,14 +496,31 @@ function MegaFlagCore() {
       return res;
     }
 
-    _result(score, placements, start, states, complete) {
+    /** Other mega flags with the best score, found on the way (up to ALT_CAP, the best one first).
+     *  Branch and bound only keeps exploring branches that can at most equal the best when
+     *  cfg.find_ties is on (web only), and stops doing so once ALT_CAP are found. */
+    _alts() {
+      const list = [], keys = new Set();
+      return {
+        list,
+        reset() { list.length = 0; keys.clear(); },
+        add(pl) {
+          if (list.length >= ALT_CAP) return;
+          const k = placementKey(pl);
+          if (!keys.has(k)) { keys.add(k); list.push(pl); }
+        },
+        full: () => list.length >= ALT_CAP,
+      };
+    }
+
+    _result(score, placements, start, states, complete, alts) {
       let rows, cols;
       if (this.cfg.mode === "rect") { rows = this.cfg.max_rows; cols = this.cfg.max_cols; }
       else {
         const xs = placements.map(p => p[0]), ys = placements.map(p => p[1]);
         rows = Math.max(...ys) - Math.min(...ys) + 1; cols = Math.max(...xs) - Math.min(...xs) + 1;
       }
-      return { score, placements, start, states, complete, rows, cols };
+      return { score, placements, start, states, complete, rows, cols, alts: alts && alts.length ? alts : [placements] };
     }
 
     /** Rect mode, the part of "may a flag go here" that does not depend on the
@@ -566,6 +589,8 @@ function MegaFlagCore() {
       const frontier = [root];
       let head = 0;                                  // bfs queue head
       let best = { score: 1, placements: this._placements(root.placed) };
+      const alts = this._alts();
+      alts.add(best.placements);
       let complete = true, steps = 0;
       const live = !!this.live;
       const snap = (node, blocked, n) => () => this._snapFrontier(node, blocked, n, frontier.length - head, seen.size, best.score);
@@ -610,15 +635,16 @@ function MegaFlagCore() {
             children.push({ parent: node, cell, i, s1, s2 });
             if (size > best.score) {
               best = { score: size, placements: this._placements(placed, cell, i) };
+              alts.reset(); alts.add(best.placements);
               if (live) this._improved(size, () => best.placements);
-            }
+            } else if (size === best.score && !alts.full()) alts.add(this._placements(placed, cell, i));
           }
         }
         if (dfs) for (let k = children.length - 1; k >= 0; k--) frontier.push(children[k]);
         else for (const c of children) frontier.push(c);
         if (live) this._liveTick(snap(node, blocked, children.length));
       }
-      return this._result(best.score, best.placements, start, seen.size, complete);
+      return this._result(best.score, best.placements, start, seen.size, complete, alts.list);
     }
 
     _snapFrontier(node, blocked, nChildren, frontierSize, seenSize, bestScore) {
@@ -720,6 +746,8 @@ function MegaFlagCore() {
       counts[t0] = 1;
       if (tcap[t0] === 1) full[t0 >> 5] |= 1 << (t0 & 31);
       let bestScore = 1, bestPlaced = new Map(placed);
+      const alts = this._alts();
+      alts.add(this._assign(placed, start));
       this._publishBest(1);
       let nodes = 1, stopped = false;
       if (live) this._liveTick(() => snap(1, 1));
@@ -731,7 +759,10 @@ function MegaFlagCore() {
         while (open.size && !stopped) {
           if (prune) {
             const bound = self._upperBound(excluded, bbox);
-            if (bound <= bestScore || bound < self.globalBest()) break;
+            // looking for ties: a branch that can still equal the best is explored until
+            // this start has ALT_CAP of them
+            const equalOk = cfg.find_ties && !alts.full();
+            if (bound < bestScore || (bound === bestScore && !equalOk) || bound < self.globalBest()) break;
           }
           let pick = null, pickCount = 0;
           const dead = [];
@@ -765,9 +796,10 @@ function MegaFlagCore() {
             nodes += 1;
             if (size + 1 > bestScore) {
               bestScore = size + 1; bestPlaced = new Map(placed);
+              alts.reset(); alts.add(self._assign(placed, start));
               if (live) self._improved(size + 1, () => self._assign(placed, start));
               self._publishBest(size + 1);
-            }
+            } else if (size + 1 === bestScore && !alts.full()) alts.add(self._assign(placed, start));
             if (live) self._liveTick(() => snap(size + 1, bestScore));
             if ((maxStates != null && nodes >= maxStates)
                 || (deadline !== null && (nodes & 255) === 0 && Date.now() > deadline)) {
@@ -789,7 +821,7 @@ function MegaFlagCore() {
         }
       }
       rec(1);
-      return this._result(bestScore, this._assign(bestPlaced, start), start, nodes, !stopped);
+      return this._result(bestScore, this._assign(bestPlaced, start), start, nodes, !stopped, alts.list);
     }
 
     /** Types -> real flags (megaflag._assign). Returns [[x, y, code], ...] from (0, 0). */
@@ -831,7 +863,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, crop, edgesMatch, buildAdjacency, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, placementKey, crop, edgesMatch, buildAdjacency, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }
