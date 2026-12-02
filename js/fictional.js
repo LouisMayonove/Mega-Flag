@@ -133,6 +133,75 @@ function MegaFlagFictional(core, PAL) {
     for (let i = 0; i < 4; i++) if (!Q[i]) Q[i] = pick(Q.filter(Boolean));
     return { kind: "quad", q: Q, v: { a: vd.a, b: vd.b, mid: vd.mid }, h: { a: hd.a, b: hd.b, mid: hd.mid } };
   }
+  /* Templates with a parametric family: parameters are read off the fixed sides
+   * in every plausible way and the scoring keeps the best. */
+  const first = runs => runs ? runs[0][0] : null;
+  const last = runs => runs ? runs[runs.length - 1][0] : null;
+  const opts = (...xs) => [...new Set(xs.filter(x => x != null))];
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  // horizontal stripes for the fly part: the right edge, or built from the top and bottom colours
+  function flyStripes(req, pick) {
+    const out = [];
+    if (req.right) out.push(full(req.right));
+    const top = req.top ? last(req.top) : null, bot = last(req.bottom);
+    if (top && bot) out.push(top === bot ? [[top, 0, 1]] : [[top, 0, 0.5], [bot, 0.5, 1]]);
+    else if (top || bot) out.push([[top || bot, 0, 1]]);
+    if (!out.length) { const a = pick([]), c = pick([a]); out.push([[a, 0, 0.5], [c, 0.5, 1]]); }
+    return out;
+  }
+  // hoist triangle (Czechia, Cuba, Sudan): triangle on the hoist over horizontal stripes
+  function fitTri(req, pick) {
+    const out = [];
+    const tc = req.left ? opts(first(req.left), req.left.length > 1 ? null : first(req.left)) : [pick([])];
+    for (const stripes of flyStripes(req, pick)) for (const colour of tc) for (const depth of [0.45, 0.5])
+      if (!(stripes.length === 1 && stripes[0][0] === colour)) out.push({ kind: "tri", colour, depth, stripes });
+    return out;
+  }
+  // vertical band on the hoist (UAE, Benin, Madagascar), horizontal stripes on the rest
+  function fitBand(req, pick) {
+    const out = [];
+    const bc = req.left ? opts(first(req.left)) : opts(first(req.top), first(req.bottom));
+    if (!bc.length) bc.push(pick([]));
+    const widths = new Set([0.25, 0.33]);
+    for (const e of [req.top, req.bottom]) if (e && e.length > 1) widths.add(clamp(Math.round(e[0][2] * 100) / 100, 0.12, 0.5));
+    for (const stripes of flyStripes(req, pick)) for (const colour of bc) for (const width of widths)
+      if (!(stripes.length === 1 && stripes[0][0] === colour)) out.push({ kind: "band", colour, width, stripes });
+    return out;
+  }
+  // diagonal bend (Congo, Tanzania, Namibia): two triangles, optionally with a band along the diagonal.
+  // "/" runs from the lower hoist to the upper fly, "\" from the upper hoist to the lower fly.
+  function fitBend(req, pick) {
+    const out = [];
+    const R = SIDES.reduce((o, k) => (o[k] = req[k] ? full(req[k]) : null, o), {});
+    const bandOf = (runs, atStart) => {                 // band colour and width from a 2+ run edge
+      if (!runs || runs.length < 2) return null;
+      const r = atStart ? runs[0] : runs[runs.length - 1];
+      return [r[0], clamp(Math.round(2 * (r[2] - r[1]) * 100) / 100, 0.06, 1)];
+    };
+    for (const dir of ["/", "\\"]) {
+      // A: region at the hoist end of the top edge for "/", (upper-left); C: the opposite region
+      let A, C, bands;
+      if (dir === "/") {
+        A = opts(first(R.top), first(R.left)); C = opts(last(R.bottom), last(R.right));
+        bands = [bandOf(R.top, false), bandOf(R.left, false), bandOf(R.bottom, true), bandOf(R.right, true)];
+      } else {
+        A = opts(last(R.top), first(R.right)); C = opts(last(R.left), first(R.bottom));
+        bands = [bandOf(R.top, true), bandOf(R.right, false), bandOf(R.left, true), bandOf(R.bottom, false)];
+      }
+      if (!A.length) A.push(pick([]));
+      if (!C.length) C.push(pick(A));
+      const bs = [[null, 0]];
+      const seen = new Set();
+      for (const b of bands) if (b && !seen.has(b.join())) { seen.add(b.join()); bs.push(b); }
+      for (const a of A) for (const c of C) for (const [m, bw] of bs) {
+        if (a === c && !m) continue;
+        if (m && (m === a || m === c)) continue;
+        out.push({ kind: "bend", dir, a, c, m, bw: m ? bw : 0 });
+      }
+    }
+    return out;
+  }
+
   // fallback: nearest fixed side
   function fitNearest(req) {
     const sides = {};
@@ -151,7 +220,8 @@ function MegaFlagFictional(core, PAL) {
     const shapes = ["disc", "star", "diamond"];
     return { ...d, emblem: { shape: shapes[Math.floor(r() * shapes.length)], colour: pick([...used]), size: 0.13 + r() * 0.07 } };
   }
-  const KIND = { h: "horizontal stripes", v: "vertical stripes", quad: "quartered / cross", nearest: "built from its neighbours' edges" };
+  const KIND = { h: "horizontal stripes", v: "vertical stripes", quad: "quartered / cross", nearest: "built from its neighbours' edges",
+                 tri: "hoist triangle", band: "hoist band", bend: "diagonal bend" };
   const CORNER = { tl: ["top", "left"], tr: ["top", "right"], bl: ["bottom", "left"], br: ["bottom", "right"] };
   const CORNER_NAME = { tl: "top-left", tr: "top-right", bl: "bottom-left", br: "bottom-right" };
   const kindOf = d => (d.kind === "h" && d.stripes.length === 1 ? "plain field" : KIND[d.kind]) +
@@ -235,6 +305,22 @@ function MegaFlagFictional(core, PAL) {
       for (const [c, a, b] of hz.mid) rect(c, 0, a, 1, b);         // horizontal bar
       if (!v.mid.length && v.a !== v.b) { rect(q[0], v.a, 0, v.b, hz.a); rect(q[2], v.a, hz.b, v.b, 1); }
       if (!hz.mid.length && hz.a !== hz.b) { rect(q[0], 0, hz.a, v.a, hz.b); rect(q[1], v.b, hz.a, 1, hz.b); }
+    } else if (d.kind === "tri" || d.kind === "band") {
+      for (const [c, a, b] of d.stripes) rect(c, 0, a, 1, b);
+      ctx.fillStyle = rgb(d.colour);
+      if (d.kind === "band") ctx.fillRect(0, 0, X(d.width), h);
+      else { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(d.depth * w, h / 2); ctx.lineTo(0, h); ctx.closePath(); ctx.fill(); }
+    } else if (d.kind === "bend") {
+      const poly = (colour, pts) => { ctx.fillStyle = rgb(colour); ctx.beginPath(); pts.forEach(([u, v]) => ctx.lineTo(u * w, v * h)); ctx.closePath(); ctx.fill(); };
+      const k = d.bw / 2;
+      ctx.fillStyle = rgb(d.m || d.a); ctx.fillRect(0, 0, w, h);
+      if (d.dir === "/") {
+        poly(d.a, [[0, 0], [1 - k, 0], [0, 1 - k]]);                 // u + v < 1 - k
+        poly(d.c, [[1, k], [1, 1], [k, 1]]);                         // u + v > 1 + k
+      } else {
+        poly(d.a, [[k, 0], [1, 0], [1, 1 - k]]);                     // v < u - k (upper fly)
+        poly(d.c, [[0, k], [0, 1], [1 - k, 1]]);                     // v > u + k (lower hoist)
+      }
     } else if (d.kind === "nearest") {
       ctx.drawImage(nearestCanvas(d, Math.max(1, Math.round(w)), Math.max(1, Math.round(h))), 0, 0, w, h);
     }
@@ -292,23 +378,35 @@ function MegaFlagFictional(core, PAL) {
   function edgesOfDesign(d, level, params) { return readDesign(d, level, params, VW, VH).edges; }
   /** 0 = plain field; grows with the number of colours and the length of the boundaries */
   function complexity(cls, w, h, level, canton) {
-    const lut = core.foldLut(level), counts = new Map();
-    let hd = 0, vd = 0;
+    const lut = core.foldLut(level), n = w * h;
     let mx0 = -1, my0 = -1, mx1 = -1, my1 = -1;          // canton area (with a 1-pixel margin) is not counted
     if (canton) {
       const [fx, fy, fw, fh] = cantonRect(canton);
       mx0 = Math.round(fx * w) - 1; my0 = Math.round(fy * h) - 1; mx1 = Math.round((fx + fw) * w) + 1; my1 = Math.round((fy + fh) * h) + 1;
     }
+    const masked = (x, y) => x >= mx0 && x < mx1 && y >= my0 && y < my1;
+    const col = new Int8Array(n), counts = new Map();
+    for (let p = 0; p < n; p++) { col[p] = lut[cls[p]]; if (!masked(p % w, Math.floor(p / w))) counts.set(col[p], (counts.get(col[p]) || 0) + 1); }
+    // colours under 1% of the flag are anti-aliasing at the boundaries: merge them into a neighbour
+    const minor = c => (counts.get(c) || 0) < 0.01 * n;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (x >= mx0 && x < mx1 && y >= my0 && y < my1) continue;
-      const c = lut[cls[y * w + x]];
-      counts.set(c, (counts.get(c) || 0) + 1);
-      if (x && lut[cls[y * w + x - 1]] !== c) hd++;
-      if (y && lut[cls[(y - 1) * w + x]] !== c) vd++;
+      const p = y * w + x;
+      if (minor(col[p])) col[p] = x ? col[p - 1] : y ? col[p - w] : col[p];
     }
-    let colours = 0;
-    for (const n of counts.values()) if (n >= 0.01 * w * h) colours++;
-    const c = 0.5 * Math.max(0, colours - 1) + 0.35 * (hd + vd) / h;
+    let hd = 0, vd = 0, bp = 0, colours = 0;
+    for (const [c, k] of counts) if (k >= 0.01 * n) colours++;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (masked(x, y)) continue;
+      const p = y * w + x, c = col[p];
+      const dl = x && !masked(x - 1, y) && col[p - 1] !== c, du = y && !masked(x, y - 1) && col[p - w] !== c;
+      if (dl) hd++;
+      if (du) vd++;
+      if (dl || du) bp++;
+    }
+    // boundary length: differing neighbour pairs overcount a diagonal by sqrt 2 and boundary
+    // pixels undercount it by sqrt 2; their geometric mean is right for any direction
+    const length = Math.sqrt((hd + vd) * bp) / h;
+    const c = 0.5 * Math.max(0, colours - 1) + 0.35 * length;
     return c / (c + 2);
   }
   /** share of the required edge whose colour is not found within +-tol on the design's edge */
@@ -339,6 +437,11 @@ function MegaFlagFictional(core, PAL) {
     const fixed = SIDES.filter(s => req[s]);
     const out = new Map();
     const add = d => { if (d) { const k = JSON.stringify(d); if (!out.has(k)) out.set(k, d); } };
+    // parametric templates first (they win ties against the fallback), from the full sides and from the sides reduced to their main colour
+    const mainAll = {};
+    for (const s of fixed) mainAll[s] = mainColour(req[s]);
+    for (const v of fixed.length ? [req, mainAll] : [req])
+      for (const f of [fitTri, fitBand, fitBend]) f(v, pick).forEach(add);
     const variants = [];
     for (let m = 1; m < (1 << fixed.length); m++) {             // every non-empty subset of the fixed sides
       const sub = {};
