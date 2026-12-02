@@ -19,7 +19,7 @@ The page's own *How it works* section walks through each step with examples and 
 ## Features
 
 - Every flag slides by in colour order until you make a mega flag
-- Countries, countries and territories, every flag with an emoji, or everything (US states and more)
+- Flag sets: countries, territories, emoji flags, European regions (France, Germany, Italy, UK counties), signal and racing flags, organisations, pride flags, historical flags, or everything
 - Any grid size, or no size limit
 - Click a cell to place, replace, remove or pin a flag; the next search keeps pinned flags
 - Browse up to 100 different layouts, fill the gaps and download the result as a PNG
@@ -48,6 +48,7 @@ data/db.js                  the flags: names, sets, colour grids
 data/profiles.js            the colours along every side
 data/scores.js              the score of every pair of touching sides
 data/flags/, data/tiles/    flag images, and 3:2 tiles of the flags that are not 3:2
+tools/import_flags.py       adds flags from Wikidata and Wikimedia Commons, with their credits
 tools/                      scripts that rebuild data/ from the flag images
 ```
 
@@ -60,4 +61,4 @@ node tools/score_check.js
 
 ## License
 
-[MIT](LICENSE). Flag images come from [flagcdn.com](https://flagcdn.com) ([lipis/flag-icons](https://github.com/lipis/flag-icons), MIT) and Wikimedia Commons.
+[MIT](LICENSE). Flag images come from [flagcdn.com](https://flagcdn.com) ([lipis/flag-icons](https://github.com/lipis/flag-icons), MIT) and [Wikimedia Commons](https://commons.wikimedia.org); the Commons page, licence and author of each are in `data/db.js` and shown in *Explore the flags*. Some organisation flags are protected emblems (the Olympic rings, the Red Cross); they are shown here for a non-commercial project only.

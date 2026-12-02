@@ -25,7 +25,12 @@ const SETS = [
   ["countries", "Countries"],
   ["iso", "Countries and territories"],
   ["emoji", "Every flag with an emoji"],
-  ["all", "Everything, with US states and more"],
+  ["regions", "European regions"],
+  ["signals", "Signal and racing flags"],
+  ["orgs", "Organisations"],
+  ["pride", "Pride flags"],
+  ["historical", "Historical flags"],
+  ["all", "Everything"],
 ];
 const SIDE_TEXT = { top: "Above", bottom: "Below", left: "On the left", right: "On the right" };
 
@@ -863,6 +868,8 @@ async function selectFlag(c) {
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
         sameFlagAs(c).length ? h("p", { class: "small muted" }, `Also the flag of ${sameFlagAs(c).map(name).join(" and ")}, left out of the flag sets so it is not used twice.`) : null,
+        DB.flags[c].credit ? h("p", { class: "small muted" }, h("a", { href: DB.flags[c].credit.page, target: "_blank", rel: "noopener" }, "Wikimedia Commons"),
+          ` · ${DB.flags[c].credit.licence}${DB.flags[c].credit.artist ? ` · ${DB.flags[c].credit.artist}` : ""}`) : null,
         h("p", { class: "small muted" }, "Match scores (%). Click one to compare."),
         h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
       h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
