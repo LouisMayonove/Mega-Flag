@@ -77,8 +77,10 @@
           <option value="strict">Exact (11 colours)</option>
         </select>
         <small>Relaxed counts light blue as blue and maroon as red; Exact also keeps pink and purple apart.</small></label>
-      <label class="check"><input type="checkbox" id="rough" checked> Allow rough matches
-        <small>&nbsp;where no flag matches a side exactly. The search prefers exact matches; rough joins are marked in orange.</small></label>
+      <label class="rough-field">Rough matches, where no flag matches a side exactly: <b id="rough-value"></b>
+        <span class="range"><span>loose</span><input type="range" id="rough" min="50" max="95" step="5" value="50"><span>off</span></span>
+        <small>The search prefers exact matches; rough joins are marked in orange.</small>
+        <span id="rough-preview"></span></label>
       <label class="check"><input type="checkbox" id="nolimit"> No size limit: the mega flag may grow in any direction</label>
       <label>Start from
         <select id="start"><option value="">every flag (best)</option></select></label>

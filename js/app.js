@@ -60,7 +60,7 @@ function hideTip() { tip.classList.remove("show"); }
 /* ------------------------------------------------------------------ settings */
 const opt = {
   set: "iso", strictness: "loose", rows: 6, cols: 8, time: 15, nolimit: false, start: "",
-  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0, rough: true,
+  look: "original", simplicity: 0.3, cantons: true, watch: false, slow: 0, roughMin: 50,
 };
 
 /* ------------------------------------------------------------------ flag data */
@@ -88,26 +88,28 @@ const Fictional = MegaFlagFictional(core, PAL, {
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 
 const adjCache = new Map(), roughCache = new Map();
-const NO_ROUGH = { rough: new Set(), why: {} };
-function adjacency(level = opt.strictness, set = opt.set, withRough = opt.rough) {
-  const key = level + "|" + set + "|" + (withRough ? "rough" : "exact");
+const NO_ROUGH = { rough: new Set(), why: {}, accepted: null, refused: null };
+// rmin: the share (in %) of a side that must have the same colour for a rough match, or null: no
+// rough matches
+function adjacency(level = opt.strictness, set = opt.set, rmin = opt.roughMin) {
+  const key = level + "|" + set + "|" + (rmin == null ? "exact" : rmin);
   if (!adjCache.has(key)) {
     const fullKey = level;
     if (!adjCache.has(fullKey)) adjCache.set(fullKey, core.buildAdjacency(ALL_CODES, c => edgesOf(c, level), TOLERANCE, true));
     const adj = core.restrict(adjCache.get(fullKey), new Set(DB.sets[set]));
     // sides that match nothing get rough matches, so that every flag can be used on every side
-    roughCache.set(key, withRough ? core.addRoughMatches(adj, Object.keys(adj), c => edgesOf(c, level)) : NO_ROUGH);
+    roughCache.set(key, rmin == null ? NO_ROUGH : core.addRoughMatches(adj, Object.keys(adj), c => edgesOf(c, level), rmin / 100));
     adjCache.set(key, adj);
   }
   return adjCache.get(key);
 }
 /** rough matches: { rough: Set("a side b"), why: {code: {side: reason}} } */
-function roughMatches(level = opt.strictness, set = opt.set, withRough = opt.rough) {
-  adjacency(level, set, withRough);
-  return roughCache.get(level + "|" + set + "|" + (withRough ? "rough" : "exact"));
+function roughMatches(level = opt.strictness, set = opt.set, rmin = opt.roughMin) {
+  adjacency(level, set, rmin);
+  return roughCache.get(level + "|" + set + "|" + (rmin == null ? "exact" : rmin));
 }
 /** the rough matches the current run was made with */
-const runRough = () => run ? roughMatches(run.cfg.strictness, run.cfg.flag_set, !!run.cfg.rough).rough : NO_ROUGH.rough;
+const runRough = () => run ? roughMatches(run.cfg.strictness, run.cfg.flag_set, run.cfg.rough_min).rough : NO_ROUGH.rough;
 
 /* ------------------------------------------------------------------ images */
 const imgPromises = new Map(), imgReady = new Map();
@@ -307,7 +309,7 @@ function searchConfig() {
     max_states: null, max_flags: null, reuse_flags: false, prune: true, group_flags: true,
     find_ties: true, random_order: true, seed: Math.floor(Math.random() * 2 ** 31),
     strictness: opt.strictness, flag_set: opt.set,
-    rough: opt.rough ? [...roughMatches().rough] : null,
+    rough_min: opt.roughMin, rough: opt.roughMin == null ? null : [...roughMatches().rough],
   };
   return cfg;
 }
@@ -320,9 +322,9 @@ async function make(timeOverride, fixed) {
     // continue from a grid edited by hand: keep its flags where they are, with the flag set and
     // colour matching they were placed with
     Object.assign(cfg, { mode: "rect", max_rows: show.base.length, max_cols: show.base[0].length, fixed,
-                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set, rough: run.cfg.rough });
+                         strictness: run.cfg.strictness, flag_set: run.cfg.flag_set, rough: run.cfg.rough, rough_min: run.cfg.rough_min });
   } else show.hand = new Set();
-  const adj = adjacency(cfg.strictness, cfg.flag_set, !!cfg.rough);
+  const adj = adjacency(cfg.strictness, cfg.flag_set, cfg.rough_min);
   const probe = new core.MegaFlagSearch(cfg, adj);
   const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
   const watching = opt.watch;
@@ -376,7 +378,7 @@ function finishRun(me, ok) {
   // sides where it touches another flag (a side on the edge or next to a gap does not count;
   // rough matches do not count either), so two flags with the same neighbours on those sides
   // are the same there.
-  const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, !!me.cfg.rough).rough;
+  const rough = roughMatches(me.cfg.strictness, me.cfg.flag_set, me.cfg.rough_min).rough;
   const exact = adjacency(me.cfg.strictness, me.cfg.flag_set, false);
   const sideSig = new Map();
   const sigOf = (c, s) => {
@@ -594,7 +596,7 @@ function leaveEdit(keep) {
 }
 /** flags of the set that fit at (x, y): not on the grid yet, and matching every neighbour */
 function fitsAt(x, y) {
-  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set, !!run.cfg.rough);
+  const g = show.base, adj = adjacency(run.cfg.strictness, run.cfg.flag_set, run.cfg.rough_min);
   const used = new Set(g.flat().filter(Boolean));
   const nbs = [];
   for (const [s, dx, dy] of [["top", 0, -1], ["right", 1, 0], ["bottom", 0, 1], ["left", -1, 0]]) {
@@ -737,6 +739,35 @@ async function selectFlag(c) {
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+/* ------------------------------------------------------------------ rough matches threshold */
+const SIDE_WORD = { top: "top", right: "right", bottom: "bottom", left: "left" };
+/** two flags touching along a side: a on the side given, b beyond it */
+function pairView(m, label, cls) {
+  const vertical = m.side === "top" || m.side === "bottom";
+  const first = m.side === "top" || m.side === "left" ? m.b : m.a, second = first === m.a ? m.b : m.a;
+  return h("figure", { class: "pair " + cls },
+    h("div", { class: "pair-flags" + (vertical ? " vertical" : "") }, flagImg(first), flagImg(second)),
+    h("figcaption", null, h("b", null, label + ` ${Math.round(m.agree * 100)}%`), h("br"),
+      `${name(m.a)} (${SIDE_WORD[m.side]}) and ${name(m.b)}`));
+}
+function showRoughPreview() {
+  const box = $("#rough-preview"), out = $("#rough-value");
+  if (opt.roughMin == null) {
+    out.textContent = "off";
+    box.replaceChildren(h("p", { class: "small muted" }, "Only exact matches: sides that match no flag exactly stay without a neighbour."));
+    return;
+  }
+  out.textContent = `at least ${opt.roughMin}% the same colour`;
+  const { accepted, refused, why } = roughMatches();
+  const sides = Object.values(why).reduce((n, w) => n + Object.keys(w).length, 0);
+  box.replaceChildren(
+    h("p", { class: "small muted" }, `${sides} side${sides === 1 ? "" : "s"} with no exact match get rough matches. ` +
+      "Sides that match once thin corner colours are ignored are always accepted."),
+    h("div", { class: "pairs" },
+      accepted ? pairView(accepted, "Loosest accepted:", "ok") : h("p", { class: "small muted" }, "No match needs a share this low."),
+      refused ? pairView(refused, "Closest refused:", "no") : h("p", { class: "small muted" }, "Nothing refused: every side has a neighbour.")));
+}
+
 /* ------------------------------------------------------------------ wiring */
 function init() {
   const set = $("#set");
@@ -753,7 +784,11 @@ function init() {
   bind("#cols", "cols", v => Math.max(2, Math.min(30, +v || 5)));
   bind("#time", "time", Number);
   bind("#strict", "strictness", v => v, () => { if (selected) selectFlag(selected); });
-  bind("#rough", "rough", Boolean, () => { fillStarts(); if (selected) selectFlag(selected); });
+  bind("#rough", "roughMin", v => +v > 90 ? null : +v, () => { showRoughPreview(); if (selected) selectFlag(selected); });
+  $("#rough").addEventListener("input", e => { opt.roughMin = +e.target.value > 90 ? null : +e.target.value; showRoughPreview(); });
+  bind("#set", "set", v => v, showRoughPreview);
+  bind("#strict", "strictness", v => v, showRoughPreview);
+  showRoughPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
   bind("#look", "look", v => v, () => { if (show.grid) drawStage(show.grid, show.filled); });

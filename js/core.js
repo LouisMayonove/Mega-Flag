@@ -997,8 +997,11 @@ function MegaFlagCore() {
    * Which sides need rough matches is decided on the exact matches alone, so the result does
    * not depend on the order of the flags.
    */
-  function addRoughMatches(adj, codes, edgesOf) {
+  function addRoughMatches(adj, codes, edgesOf, minAgree = ROUGH.to) {
     const rough = new Set(), why = {};
+    // the loosest match accepted and the closest one refused at this threshold, as
+    // {a, side, b, agree}: to see what moving the threshold would change
+    let accepted = null, refused = null;
     const note = (a, s, r) => { (why[a] = why[a] || {})[s] = r; };
     const empty = [];
     for (const a of codes) for (const s of SIDES) if (adj[a][s].every(o => o === a)) empty.push([a, s]);
@@ -1027,9 +1030,21 @@ function MegaFlagCore() {
         if ([[ea, eb], [ta, eb], [ea, tb], [ta, tb]].some(([x, y]) => edgesMatch(x, y, ROUGH.tol))) here.push(b);
       }
       if (here.length) note(a, s, "corners");
-      for (let th = ROUGH.from; !here.length && th >= ROUGH.to - 1e-9; th -= ROUGH.step) {
-        for (const b of codes) if (b !== a && edgeAgreement(ea, edgesOf(b)[OPPOSITE[s]]) >= th) here.push(b);
-        if (here.length) note(a, s, Math.round(th * 100));
+      else {
+        // the closest sides: the best agreement, rounded down to a step (at most `from`)
+        const agree = codes.map(b => [b, b === a ? 0 : edgeAgreement(ea, edgesOf(b)[OPPOSITE[s]])]);
+        const top = Math.max(0, ...agree.map(([, v]) => v));
+        const level = Math.min(ROUGH.from, Math.floor((top + 1e-9) / ROUGH.step) * ROUGH.step);
+        if (top > 0 && level >= minAgree - 1e-9) {
+          for (const [b, v] of agree) if (v >= level - 1e-9) {
+            here.push(b);
+            if (!accepted || v < accepted.agree) accepted = { a, side: s, b, agree: v };
+          }
+          note(a, s, Math.round(level * 100));
+        } else if (top > 0) {
+          const [b] = agree.find(([, v]) => v === top);
+          if (!refused || top > refused.agree) refused = { a, side: s, b, agree: top };
+        }
       }
       for (const b of here) found.push([a, s, b]);
     }
@@ -1038,7 +1053,7 @@ function MegaFlagCore() {
       adj[a][s].push(b); adj[b][OPPOSITE[s]].push(a);
       rough.add(`${a} ${s} ${b}`); rough.add(`${b} ${OPPOSITE[s]} ${a}`);
     }
-    return { rough, why };
+    return { rough, why, accepted, refused };
   }
   /** Interchangeable flags: groups of flags with the same neighbours on every side (and the
    *  same rough ones), sorted. Swapping two flags of a group never changes whether a mega flag
