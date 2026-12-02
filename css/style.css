@@ -153,6 +153,7 @@ h2 { font-size: 1.3rem; }
 .detail-head > div { flex: 1 1 160px; }
 .detail-head figure { margin: 0; }
 .detail-head img.big, .detail-head canvas { width: 240px; height: 160px; display: block; object-fit: fill; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08); }
+.detail-head img.big.real { width: auto; max-width: 240px; object-fit: contain; }
 .detail-head img.big.shaped { object-fit: contain; object-position: left; box-shadow: none; }
 .detail-head figcaption { font-size: .8rem; color: var(--text-2); margin-top: 4px; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 20px; }

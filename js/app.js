@@ -102,7 +102,8 @@ function adjacency(level = opt.strictness, set = opt.set) {
 const imgPromises = new Map(), imgReady = new Map();
 let canRead = null;                   // can pixels be read back? (not when opened from disk)
 const fileOf = c => DB.flags[c].image || c;
-const srcOf = c => `data/flags/${fileOf(c)}.png`;
+// flags that are not 3:2 come as a tile where only plain background was widened or narrowed
+const srcOf = c => `data/${DB.flags[c].tile ? "tiles" : "flags"}/${fileOf(c)}.png`;
 function loadImg(c) {
   const file = fileOf(c);
   if (!imgPromises.has(file)) {
@@ -662,7 +663,11 @@ async function selectFlag(c) {
   box.replaceChildren(
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)), h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
-      h("figure", null, flagImg(c, "big"), h("figcaption", null, "the flag")),
+      h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
+        h("figcaption", null, Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 ? "the flag" : "the real flag")),
+      ...(Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 || DB.flags[c].shaped ? [] :
+        [h("figure", null, flagImg(c, "big"), h("figcaption", null,
+          DB.flags[c].tile ? "on its tile: background widened or narrowed" : "on its tile: stretched"))]),
       h("figure", null, simp, h("figcaption", null, "its colours, as the matching reads them"))),
     h("div", { class: "sides" }, SIDES.map(side)));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });

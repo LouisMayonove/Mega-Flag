@@ -5,6 +5,10 @@
 
 For each flag, flag_db.analyse reads the colours, the edges and the small pixel grid,
 with this app's colour rules (classify below), and writes them into data/db.js.
+Flags that are not 3:2 are first brought to a 3:2 tile by tools/refit.py, which widens
+or narrows plain background and keeps emblems in shape; those tiles go to data/tiles and
+are what the app shows and what the edges are read from. Other flags are stretched.
+
 It also reads every edge a second time at half the inset, with no minimum run length,
 into data/shallow.js: the app compares both readings to drop corner wedges
 (runs that narrow towards a corner, like the rays of the Seychelles flag).
@@ -64,15 +68,33 @@ def main() -> None:
     import flag_db
     from PIL import Image
 
+    import refit
     flag_db.classify = make_classify(flag_db)
+    tiles = ROOT / "data" / "tiles"
+    tiles.mkdir(exist_ok=True)
+    for old in tiles.glob("*.png"):
+        old.unlink()
+    fitted = {}
     prefix = "window.MEGAFLAG_DB = "
     db = json.loads((ROOT / "data" / "db.js").read_text(encoding="utf-8")[len(prefix):].rstrip().rstrip(";"))
     inset, min_run = flag_db.EDGE_INSET, flag_db.MIN_RUN
     shallow, changed = {}, []
     for code, f in sorted(db["flags"].items()):
-        img = Image.open(ROOT / "data" / "flags" / f"{f.get('image', code)}.png")
+        file = f.get("image", code)
+        img = Image.open(ROOT / "data" / "flags" / f"{file}.png")
+        aspect = round(img.width / img.height, 3)
+        if file not in fitted:
+            tile, how = (None, None) if flag_db.is_shaped(flag_db.trim(img.convert("RGBA"))) else refit.refit(img, flag_db.classify)
+            if tile is not None:
+                tile.save(tiles / f"{file}.png", optimize=True)
+            fitted[file] = tile
+        f.pop("tile", None)
+        if fitted[file] is not None:
+            img = fitted[file]
+            f["tile"] = True
         flag_db.EDGE_INSET, flag_db.MIN_RUN = inset, min_run
         new = flag_db.analyse(img)
+        new["original_aspect"] = aspect
         if new["edges"] != f["edges"]:
             changed.append(code)
         f.update(new)
@@ -83,7 +105,8 @@ def main() -> None:
     (ROOT / "data" / "db.js").write_text(prefix + json.dumps(db, separators=(",", ":"), ensure_ascii=False) + ";\n", encoding="utf-8")
     (ROOT / "data" / "shallow.js").write_text(
         "window.MEGAFLAG_SHALLOW = " + json.dumps(shallow, separators=(",", ":")) + ";\n", encoding="utf-8")
-    print(f"{len(db['flags'])} flags read; edges changed for {len(changed)}: {' '.join(changed)}")
+    print(f"{len(db['flags'])} flags read, {sum(t is not None for t in fitted.values())} refitted; "
+          f"edges changed for {len(changed)}: {' '.join(changed)}")
 
 
 if __name__ == "__main__":
