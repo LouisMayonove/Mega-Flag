@@ -93,9 +93,18 @@ function MegaFlagFictional(core) {
         C.splice(j, 1);
       }
     }
-    // a colour seen on a few samples only is a blend at a boundary, or a detail
+    // a colour seen on a few samples only is a detail; a rare colour between two much more
+    // common ones is samples straddling a boundary between them (black and orange read as
+    // brown). A real stripe colour (orange between red and yellow) covers far more samples.
     const total = pts.length;
-    return C.filter(c => c.n >= Math.max(4, 0.03 * total)).sort((a, b) => b.n - a.n).slice(0, 8);
+    C = C.filter(c => c.n >= Math.max(4, 0.03 * total)).sort((a, b) => b.n - a.n);
+    const between = (c, a, b) => {
+      const ab = a.lab.map((v, k) => b.lab[k] - v), ac = c.lab.map((v, k) => v - a.lab[k]);
+      const t = ab.reduce((s, v, k) => s + v * ac[k], 0) / ab.reduce((s, v) => s + v * v, 0);
+      if (t <= 0.1 || t >= 0.9) return false;
+      return c.n < 0.4 * Math.min(a.n, b.n) && dist(c.lab, a.lab.map((v, k) => v + t * ab[k])) < CLUSTER_RADIUS;
+    };
+    return C.filter((c, i) => !C.some((a, j) => j < i && C.some((b, k) => k < i && k !== j && between(c, a, b)))).slice(0, 8);
   }
 
   /* ---------------- geometry ---------------- */
@@ -179,13 +188,18 @@ function MegaFlagFictional(core) {
   /* ---------------- layouts ---------------- */
   /** positions for lines across one axis: simple fractions, and the neighbours' colour
    *  changes (snapped to a simple fraction when close) */
+  // Busy neighbours (signal flags, ornate borders) change colour many times along a side:
+  // only the changes seen most often become positions, which keeps the layouts few
+  const MAX_EXTRA = 5;
   function positions(changes) {
-    const out = CANON.slice();
+    const extra = [];                       // [position, how many changes at it]
     for (const p of changes) {
-      if (p < 0.08 || p > 0.92 || out.some(q => Math.abs(q - p) < SNAP)) continue;
-      out.push(p);
+      if (p < 0.08 || p > 0.92 || CANON.some(q => Math.abs(q - p) < SNAP)) continue;
+      const e = extra.find(([q]) => Math.abs(q - p) < SNAP);
+      if (e) e[1]++; else extra.push([p, 1]);
     }
-    return out.sort((a, b) => a - b);
+    extra.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    return CANON.concat(extra.slice(0, MAX_EXTRA).map(([p]) => p)).sort((a, b) => a - b);
   }
   /** sets of up to maxCuts positions with every stripe at least minW wide */
   function cutSets(P, minW, maxCuts) {

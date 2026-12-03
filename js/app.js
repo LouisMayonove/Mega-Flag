@@ -693,13 +693,25 @@ async function fillGaps() {
   const grid = show.base;
   let profiles = true;
   try { await loadProfiles(); } catch (e) { profiles = false; }     // without them no flag can be made up
-  const result = await Fictional.fillGaps(grid, {
-    simplicity: opt.simplicity, cantons: opt.cantons, threshold: run.cfg.threshold / 100,
-    profileOf: profiles ? (c, s) => profileOf(c, s) : null,
-    real: { codes: DB.sets[run.cfg.flag_set], reuse: true,
-            fits: (c, side, nb) => adjacency(run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
-    edgesOf: c => edgesOf(c, LEVEL),
-  }, (n, t) => { btn.textContent = `Filling… ${n}/${t}`; });
+  btn.textContent = "Filling…";
+  let result;
+  try {
+    result = await Fictional.fillGaps(grid, {
+      simplicity: opt.simplicity, cantons: opt.cantons, threshold: run.cfg.threshold / 100,
+      profileOf: profiles ? (c, s) => profileOf(c, s) : null,
+      real: { codes: DB.sets[run.cfg.flag_set], reuse: true,
+              fits: (c, side, nb) => adjacency(run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
+      edgesOf: c => edgesOf(c, LEVEL),
+    }, (n, t) => { btn.textContent = `Filling… ${n}/${t}`; });
+  } catch (e) {
+    // never leave the button disabled: say what went wrong and allow another try
+    console.error(e);
+    btn.disabled = false;
+    btn.textContent = "Fill the gaps";
+    describe();
+    setStatus($("#status").innerHTML + `<br><span class="note">The gaps could not be filled: ${esc(String(e && e.message || e))}</span>`);
+    return;
+  }
   btn.disabled = false;
   const inSearch = new Set(grid.flat().filter(Boolean));
   show.filled = {
