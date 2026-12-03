@@ -110,15 +110,16 @@ const DOMINANT = {};
 for (const c of ALL_CODES) DOMINANT[c] = Object.entries(DB.flags[c].colors || { white: 1 }).sort((a, b) => b[1] - a[1])[0][0];
 /** the colours some flag is mostly in, in palette order */
 const COLOURS = Object.keys(PAL).filter(k => ALL_CODES.some(c => DOMINANT[c] === k));
-const choice = { categories: ["countries", "territories"], colours: [...COLOURS] };
+// whole: only flags that fill their whole tile (no Nepal, no swallowtail or pennant)
+const choice = { categories: ["countries", "territories"], colours: [...COLOURS], whole: false };
 /** the flags of these categories, mostly in these colours, the same flag once */
-const flagsOf = (categories, colours) =>
-  oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c])));
+const flagsOf = (categories, colours, whole = choice.whole) =>
+  oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c]) && !(whole && DB.flags[c].shaped)));
 /** use the flags of the categories and colours chosen: registered as the flag set "a+b|red+blue" */
 function applyChoice() {
   const cats = CATEGORIES.map(([k]) => k).filter(k => choice.categories.includes(k));
   const cols = COLOURS.filter(k => choice.colours.includes(k));
-  const key = cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "");
+  const key = cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "") + (choice.whole ? "|whole" : "");
   if (!DB.sets[key]) DB.sets[key] = flagsOf(cats, cols);
   opt.set = key;
 }
@@ -1048,6 +1049,7 @@ function init() {
     changed();
   });
   $("#colours-all").addEventListener("click", () => { choice.colours = [...COLOURS]; changed(); });
+  $("#whole").addEventListener("change", e => { choice.whole = e.target.checked; changed(); });
   showCounts();
   fillStarts();
   const bind = (id, key, conv = v => v, after) => {
