@@ -117,7 +117,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03h";
+    sc.src = "data/scores_rot.js?v=2026-12-03i";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -957,6 +957,8 @@ function strongMatches() {
   return out;
 }
 const COLOUR_TEXT = k => k === "lightblue" ? "light blue" : k;
+/** how uniform a flag is: the share of it in its main colour (0..1) */
+const uniformity = c => Math.max(0, ...Object.values(DB.flags[c].colors || {}));
 const colourCount = c => Object.values(DB.flags[c].colors || {}).filter(v => v >= 0.02).length;
 // how the flags are ordered: the key to compare (then by name), and the line shown under each name
 const SORTS = {
@@ -965,6 +967,7 @@ const SORTS = {
   fewest: { key: (c, m) => m[c].reduce((a, b) => a + b, 0), note: (c, m) => `${m[c].reduce((a, b) => a + b, 0)} matches` },
   category: { key: c => CATEGORIES.findIndex(([k]) => k === categoryOf(c)), note: c => CATEGORIES.find(([k]) => k === categoryOf(c))[1] },
   colour: { key: c => COLOURS.indexOf(DOMINANT[c]), note: c => COLOUR_TEXT(DOMINANT[c]) },
+  uniform: { key: c => -uniformity(c), note: c => `${Math.round(uniformity(c) * 100)}% ${COLOUR_TEXT(DOMINANT[c])}` },
   colours: { key: c => colourCount(c), note: c => `${colourCount(c)} colour${colourCount(c) === 1 ? "" : "s"}` },
   aspect: { key: c => DB.flags[c].original_aspect, note: c => { const a = DB.flags[c].original_aspect; return a >= 1 ? `${a.toFixed(2)} : 1` : `1 : ${(1 / a).toFixed(2)}`; } },
 };
@@ -1052,7 +1055,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03h";
+    sc.src = "data/profiles.js?v=2026-12-03i";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
