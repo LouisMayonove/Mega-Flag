@@ -124,11 +124,7 @@ function applyChoice() {
 }
 applyChoice();
 
-const Fictional = MegaFlagFictional(core, PAL, {
-  gridOf: c => FLAGS[c] && FLAGS[c].grid,
-  nameOf: c => DB.flags[c] ? DB.flags[c].name : c,
-  drawReal: (ctx, c, x, y, w, hgt) => drawFlag(ctx, c, x, y, w, hgt),
-});
+const Fictional = MegaFlagFictional(core);
 const name = c => DB.flags[c] ? DB.flags[c].name : Fictional.isFake(c) && Fictional.get(c) ? Fictional.get(c).name : c;
 
 const adjCache = new Map(), weakCache = new Map(), tableCache = new Map();
@@ -611,7 +607,7 @@ function fillText() {
     const parts = [];
     if (reused) parts.push(`${reused} used again`);
     if (made) parts.push(`${made} made up${approx ? ` (${approx} rough)` : ""}`);
-    text += `<br>Gaps filled: ${parts.join(", ")}.`;
+    if (parts.length) text += `<br>Gaps filled: ${parts.join(", ")}.`;
     if (f.added.length) text += ` <span class="note">${esc(f.added.map(name).join(", "))} also fit${f.added.length > 1 ? "" : "s"} a gap: a longer search may find a bigger mega flag.</span>`;
     if (f.result.unfilled.length) text += ` ${f.result.unfilled.length} gap${f.result.unfilled.length > 1 ? "s" : ""} could not be filled.`;
   }
@@ -696,11 +692,11 @@ async function fillGaps() {
   btn.disabled = true;
   const grid = show.base;
   let profiles = true;
-  try { await loadProfiles(); } catch (e) { profiles = false; }     // without them: by named colours
+  try { await loadProfiles(); } catch (e) { profiles = false; }     // without them no flag can be made up
   const result = await Fictional.fillGaps(grid, {
-    level: LEVEL, tolerance: TOLERANCE, params: PARAMS, simplicity: opt.simplicity, cantons: opt.cantons,
-    profileOf: profiles ? (c, s) => profileOf(c, s) : null, threshold: run.cfg.threshold / 100,
-    real: { codes: DB.sets[run.cfg.flag_set], reuse: true, allowSelf: true,
+    simplicity: opt.simplicity, cantons: opt.cantons, threshold: run.cfg.threshold / 100,
+    profileOf: profiles ? (c, s) => profileOf(c, s) : null,
+    real: { codes: DB.sets[run.cfg.flag_set], reuse: true,
             fits: (c, side, nb) => adjacency(run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
     edgesOf: c => edgesOf(c, LEVEL),
   }, (n, t) => { btn.textContent = `Filling… ${n}/${t}`; });
