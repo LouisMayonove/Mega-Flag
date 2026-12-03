@@ -25,7 +25,10 @@
  *    no region (after painting) thinner than MIN_THICK or smaller than MIN_AREA; touching
  *    regions differ clearly in colour; at most MAX_COLOURS colours.
  * 3. Colours: the colours along the touching sides of the real neighbours, grouped in
- *    OKLab (no fixed palette). A region takes the colour its part of the border shows.
+ *    OKLab (no fixed palette). A region takes the colour its part of the border shows; a
+ *    region touching two shades of one colour (light and dark blue, red and maroon: same
+ *    hue within BLEND_HUE, lightness within BLEND_LIGHTNESS) takes their average, for a
+ *    smooth step. Clearly different colours (red and orange, white and light blue) do not mix.
  * 4. Cost of a whole filling (lower is better):
  *        E = lambda * sum over made-up flags of L  +  sum over joins of J(score)
  *    L  lines drawn (a band of two parallel lines counts 1.25) and 0.15 per colour after the
@@ -48,6 +51,8 @@ function MegaFlagFictional(core) {
   const MAX_COLOURS = 4;
   const MIN_CONTRAST = 12;                  // OKLab x 100 between touching regions
   const CLUSTER_RADIUS = 10;                // OKLab x 100: samples this close are one colour
+  // shades of one colour, which a region touching both takes the average of (see similar)
+  const BLEND_HUE = 27 * Math.PI / 180, BLEND_LIGHTNESS = 40, GREY_CHROMA = 4;
   const MIN_BORDER_ANGLE = 20 * Math.PI / 180, MIN_APEX_ANGLE = 30 * Math.PI / 180;
   const MIN_THICK = 0.06;                   // thinnest region (2 area / perimeter), in flag heights
   const MIN_AREA = 0.015;                   // smallest region, share of the flag
@@ -79,6 +84,26 @@ function MegaFlagFictional(core) {
             100 * (0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)];
   }
   const dist = (a, b, kL = 1) => Math.hypot(kL * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
+  const gam = v => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)));
+  function rgbOfLab([L, a, b]) {
+    L /= 100; a /= 100; b /= 100;
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+    return [gam(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+            gam(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+            gam(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)];
+  }
+  /** shades of one colour: light and dark blue, red and maroon, white and grey; not red and
+   *  orange, blue and purple, white and light blue or black and navy */
+  function similar(p, q) {
+    const cp = Math.hypot(p[1], p[2]), cq = Math.hypot(q[1], q[2]);
+    if (Math.abs(p[0] - q[0]) > BLEND_LIGHTNESS) return false;
+    if (cp < GREY_CHROMA || cq < GREY_CHROMA) return cp < GREY_CHROMA && cq < GREY_CHROMA;
+    let dh = Math.abs(Math.atan2(p[2], p[1]) - Math.atan2(q[2], q[1]));
+    dh = Math.min(dh, 2 * Math.PI - dh);
+    return dh <= BLEND_HUE && Math.min(cp, cq) >= 0.4 * Math.max(cp, cq);
+  }
   /** the colours of the touching sides: their samples grouped in OKLab, [{rgb, lab, n}] */
   function clusterColours(profiles) {
     const pts = [];
@@ -627,9 +652,53 @@ function MegaFlagFictional(core) {
       }
     }
     pool.sort((a, b) => a.cost - b.cost);
+    // a region touching shades of its colour (light and dark blue) takes their average, a
+    // smooth step from one to the other: each shade seen on at least a few samples counts once
+    function blend(c) {
+      const vote = slotsOf(c.prims, "vote"), n = c.prims.length + 1;
+      const groups = Array.from({ length: n }, () => new Map());
+      for (const s of sides) {
+        const p = fixed[s].prof[0], si = SIDE_INDEX[s];
+        for (let j = 0; j < SAMPLES; j++) {
+          const slot = vote[si * SAMPLES + j];
+          if (slot < 0 || (p.alpha && !p.alpha[j])) continue;
+          const q = [p.lab[3 * j], p.lab[3 * j + 1], p.lab[3 * j + 2]];
+          if (!similar(q, C[c.col[slot]].lab)) continue;
+          let b = 0;
+          for (let k = 1; k < C.length; k++) if (dist(C[k].lab, q) < dist(C[b].lab, q)) b = k;
+          const g = groups[slot].get(b) || { lab: [0, 0, 0], n: 0 };
+          g.lab[0] += q[0]; g.lab[1] += q[1]; g.lab[2] += q[2]; g.n++;
+          groups[slot].set(b, g);
+        }
+      }
+      let pal = null, col = c.col, touch = null;
+      for (let slot = 0; slot < n; slot++) {
+        const all = [...groups[slot].values()], total = all.reduce((t, g) => t + g.n, 0);
+        const shades = all.filter(g => g.n >= Math.max(3, 0.15 * total));
+        if (shades.length < 2) continue;
+        const mix = [0, 1, 2].map(k => shades.reduce((t, g) => t + g.lab[k] / g.n, 0) / shades.length);
+        // still clearly apart from the regions it touches
+        if (!touch) {
+          const R = slotsOf(c.prims, "rast");
+          touch = new Set();
+          for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+            const a = R[y * RW + x];
+            if (x + 1 < RW && R[y * RW + x + 1] !== a) { touch.add(a + "," + R[y * RW + x + 1]); touch.add(R[y * RW + x + 1] + "," + a); }
+            if (y + 1 < RH && R[(y + 1) * RW + x] !== a) { touch.add(a + "," + R[(y + 1) * RW + x]); touch.add(R[(y + 1) * RW + x] + "," + a); }
+          }
+        }
+        const labOf = s => s >= 0 ? (pal || C)[col[s]].lab : C[c.ujCol[-s - 1]].lab;
+        const near = [...touch].filter(k => +k.split(",")[0] === slot).map(k => +k.split(",")[1]);
+        if (near.some(s => dist(labOf(s), mix) < MIN_CONTRAST)) continue;
+        if (!pal) { pal = C.slice(); col = col.slice(); }
+        col[slot] = pal.length;
+        pal.push({ lab: mix, rgb: rgbOfLab(mix), n: 0, blend: true });
+      }
+      return pal ? { ...c, col, C: pal } : c;
+    }
     // scored exactly, as real flags are
-    const out = pool.slice(0, PRESCORE).map(c => {
-      const prof = profilesOf(c.prims, c.col, c.ujCol, C);
+    const out = pool.slice(0, PRESCORE).map(blend).map(c => {
+      const prof = profilesOf(c.prims, c.col, c.ujCol, c.C || C);
       let joins = 0;
       for (const s of sides) joins += J(core.sideScore(prof[s], fixed[s].prof).score);
       return { ...c, prof, joins, cost: c.own + joins };
@@ -871,7 +940,7 @@ function MegaFlagFictional(core) {
         const scores = Object.keys(fixed).map(s => core.sideScore(c.prof[s], fixed[s].prof).score);
         const id = "~" + (++counter);
         registry.set(id, {
-          id, design: { g: designOf(c.prims), col: c.col, ujCol: c.ujCol }, colours: C, profiles: c.prof,
+          id, design: { g: designOf(c.prims), col: c.col, ujCol: c.ujCol }, colours: c.C || C, profiles: c.prof,
           name: `Made-up flag ${fakes.length + 1}`, kind: describeDesign(c.prims),
           exact: scores.every(v => v >= tau), score: scores.length ? Math.min(...scores) : 1, lines: linesOf(c.prims),
         });
