@@ -20,22 +20,27 @@ for (const [main, others] of Object.entries(DB.same || {})) {
   const g = [main, ...others].filter(c => DB.flags[c]);
   for (const c of g) SAME_GROUP[c] = g;
 }
-for (const k of Object.keys(DB.sets)) {
-  const set = new Set(DB.sets[k]);
-  DB.sets[k] = DB.sets[k].filter(c => !SAME_GROUP[c] || SAME_GROUP[c].find(o => set.has(o)) === c);
+/** the flags of a list, one of each group of the same flag */
+function oncePerFlag(codes) {
+  const set = new Set(codes);
+  return codes.filter(c => !SAME_GROUP[c] || SAME_GROUP[c].find(o => set.has(o)) === c);
 }
 const sameFlagAs = c => (SAME_GROUP[c] || []).filter(o => o !== c);
-const SETS = [
-  ["countries", "Countries"],
-  ["iso", "Countries and territories"],
-  ["emoji", "Every flag with an emoji"],
-  ["regions", "European regions"],
-  ["signals", "Signal and racing flags"],
-  ["orgs", "Organisations"],
-  ["pride", "Pride flags"],
-  ["historical", "Historical flags"],
-  ["all", "Everything"],
+// Flag categories: every flag is in exactly one. A mega flag uses the flags of the categories
+// chosen, the same flag under different names only once.
+const CATEGORIES = [
+  ["countries", "Countries"], ["territories", "Territories"], ["regions", "European regions"], ["us", "US states"],
+  ["orgs", "Organisations"], ["historical", "Historical"], ["pride", "Pride"], ["signals", "Signal and racing"], ["other", "Other"],
 ];
+const CATEGORY_OF = { eu: "orgs", un: "orgs", rainbow: "pride", transgender: "pride", checkered: "signals",
+  "gb-eng": "regions", "gb-sct": "regions", "gb-wls": "regions", "gb-nir": "regions", ic: "regions",
+  black: "other", white: "other", pirate: "other", triangular: "other" };
+function categoryOf(c) {
+  if (CATEGORY_OF[c]) return CATEGORY_OF[c];
+  const sets = DB.flags[c].sets || [];
+  for (const k of ["countries", "regions", "orgs", "pride", "signals", "historical"]) if (sets.includes(k)) return k;
+  return c.startsWith("us-") ? "us" : "territories";
+}
 const SIDE_TEXT = { top: "Above", bottom: "Below", left: "On the left", right: "On the right" };
 
 /* ------------------------------------------------------------------ helpers */
@@ -78,7 +83,8 @@ function hideTip() { tip.classList.remove("show"); }
 
 /* ------------------------------------------------------------------ settings */
 const opt = {
-  set: "iso", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
+  // set: the categories chosen, as "countries+territories" (see chooseCategories)
+  set: "", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
   simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 70,
   marks: false,         // dashed marks on weak joins and on filled-in gaps
 };
@@ -99,6 +105,13 @@ for (const [c, f] of Object.entries(DB.flags)) {
 }
 const edgesOf = (c, lvl) => FLAGS[c].edges[lvl];
 const setCodes = () => DB.sets[opt.set];
+/** use the flags of these categories: registered as the flag set "a+b+..." */
+function chooseCategories(list) {
+  const key = CATEGORIES.map(([k]) => k).filter(k => list.includes(k)).join("+");
+  if (!DB.sets[key]) DB.sets[key] = oncePerFlag(ALL_CODES.filter(c => key.split("+").includes(categoryOf(c))));
+  opt.set = key;
+}
+chooseCategories(["countries", "territories"]);
 
 const Fictional = MegaFlagFictional(core, PAL, {
   gridOf: c => FLAGS[c] && FLAGS[c].grid,
@@ -972,22 +985,40 @@ function showThresholdPreview() {
 
 /* ------------------------------------------------------------------ wiring */
 function init() {
-  const set = $("#set");
-  for (const [k, label] of SETS) set.append(h("option", { value: k }, `${label} (${DB.sets[k].length})`));
-  set.value = opt.set;
+  const sets = $("#sets"), chosen = () => [...sets.querySelectorAll("input:checked")].map(e => e.value);
+  const count = $("#sets-count");
+  const showCount = () => { count.textContent = `${setCodes().length} flags`; };
+  sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "check" },
+    h("input", { type: "checkbox", value: k, checked: opt.set.split("+").includes(k) }),
+    label, h("span", { class: "muted" }, String(oncePerFlag(ALL_CODES.filter(c => categoryOf(c) === k)).length)))));
+  sets.addEventListener("change", e => {
+    if (!chosen().length) e.target.checked = true;             // at least one category
+    chooseCategories(chosen());
+    showCount();
+    sets.dispatchEvent(new Event("megaflag:set"));
+  });
+  $("#sets-all").addEventListener("click", () => {
+    const boxes = [...sets.querySelectorAll("input")], all = boxes.every(b => b.checked);
+    boxes.forEach((b, i) => { b.checked = !all || i < 2; });   // all, or back to countries and territories
+    sets.dispatchEvent(new Event("change"));
+  });
+  showCount();
   fillStarts();
   const bind = (id, key, conv = v => v, after) => {
     const e = $(id);
     const read = () => { opt[key] = conv(e.type === "checkbox" ? e.checked : e.value); if (after) after(); };
     e.addEventListener("change", read);
   };
-  bind("#set", "set", v => v, () => { fillStarts(); renderGrid(); if (selected && !setCodes().includes(selected)) { selected = null; $("#detail").hidden = true; } else if (selected) selectFlag(selected); });
+  $("#sets").addEventListener("megaflag:set", () => {
+    fillStarts(); renderGrid(); showThresholdPreview();
+    if (intro.on) { stopIntro(); startIntro(); }
+    if (selected && !setCodes().includes(selected)) { selected = null; $("#detail").hidden = true; } else if (selected) selectFlag(selected);
+  });
   bind("#rows", "rows", v => Math.max(1, Math.min(30, +v || 5)), resizeGrid);
   bind("#cols", "cols", v => Math.max(1, Math.min(30, +v || 5)), resizeGrid);
   bind("#time", "time", Number);
   bind("#threshold", "threshold", Number, () => { showThresholdPreview(); if (selected) selectFlag(selected); });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
-  bind("#set", "set", v => v, showThresholdPreview);
   showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");

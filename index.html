@@ -48,10 +48,12 @@
   <details class="settings-box" id="settings">
     <summary>Settings</summary>
     <form class="settings" id="controls" onsubmit="return false">
+      <fieldset class="flags-field">
+        <legend>Flags <span class="muted" id="sets-count"></span> <button class="link" type="button" id="sets-all">all / reset</button></legend>
+        <div class="set-list" id="sets"></div>
+      </fieldset>
       <fieldset>
         <legend>Mega flag</legend>
-        <label>Flags
-          <select id="set"></select></label>
         <label id="size-field">Size (rows × columns)
           <span class="size"><input type="number" id="rows" min="1" max="30" value="5" aria-label="rows"> × <input type="number" id="cols" min="1" max="30" value="5" aria-label="columns"></span></label>
         <label class="check"><input type="checkbox" id="nolimit"> No size limit</label>

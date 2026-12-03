@@ -233,7 +233,7 @@ function demoThreshold() {
   box.replaceChildren(h("div", { class: "demo-row" }, h("label", { class: "grow" }, "Threshold ", val, input), use), cv,
     h("p", { class: "small muted axis-note" }, "Pairs of sides by score (square-root scale). Blue: may touch."), summary);
   draw();
-  $("#set").addEventListener("change", () => { data = null; draw(); });
+  $("#sets").addEventListener("megaflag:set", () => { data = null; draw(); });
   $("#threshold").addEventListener("change", () => { t = P.opt.threshold; input.value = t; draw(); });
   addEventListener("resize", () => draw());
 }

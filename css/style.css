@@ -61,6 +61,12 @@ select, input[type=number], input[type=search] {
 input[type=number] { width: 4.2em; }
 label { font-size: .8rem; color: var(--text-2); }
 .check { display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--text); }
+.set-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.set-list .check span { margin-left: auto; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.flags-field legend { display: flex; align-items: baseline; gap: 8px; width: 100%; }
+.flags-field legend .muted { font-weight: 400; font-size: .85rem; }
+button.link { margin-left: auto; background: none; border: 0; padding: 0; font: inherit; font-size: .8rem; font-weight: 400; color: var(--accent); cursor: pointer; }
+button.link:hover { text-decoration: underline; }
 
 /* ---------------------------------------------------------------- the maker */
 .maker {
