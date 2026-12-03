@@ -30,6 +30,7 @@ const sameFlagAs = c => (SAME_GROUP[c] || []).filter(o => o !== c);
 // chosen, the same flag under different names only once.
 const CATEGORIES = [
   ["countries", "Countries"], ["territories", "Territories"], ["regions", "European regions"], ["us", "US states"],
+  ["provinces", "States and provinces"], ["unrecognised", "Unrecognised states and micronations"],
   ["orgs", "Organisations"], ["historical", "Historical"], ["pride", "Pride"], ["signals", "Signal and racing"], ["other", "Other"],
 ];
 const CATEGORY_OF = { eu: "orgs", un: "orgs", rainbow: "pride", transgender: "pride", checkered: "signals",
@@ -38,7 +39,7 @@ const CATEGORY_OF = { eu: "orgs", un: "orgs", rainbow: "pride", transgender: "pr
 function categoryOf(c) {
   if (CATEGORY_OF[c]) return CATEGORY_OF[c];
   const sets = DB.flags[c].sets || [];
-  for (const k of ["countries", "regions", "orgs", "pride", "signals", "historical"]) if (sets.includes(k)) return k;
+  for (const k of ["countries", "regions", "provinces", "unrecognised", "orgs", "pride", "signals", "historical"]) if (sets.includes(k)) return k;
   return c.startsWith("us-") ? "us" : "territories";
 }
 const SIDE_TEXT = { top: "Above", bottom: "Below", left: "On the left", right: "On the right" };
@@ -905,7 +906,7 @@ function renderGrid() {
   const m = needMatches ? strongMatches() : null;
   const codes = setCodes().filter(c => (!q || c === q || [c, ...sameFlagAs(c)].some(o => name(o).toLowerCase().includes(q)))
       && (!cat || categoryOf(c) === cat) && (!col || DOMINANT[c] === col)
-      && (!shape || !!DB.flags[c].shaped === (shape === "shaped"))
+      && (!shape || (shape === "review" ? !!DB.flags[c].review : !!DB.flags[c].shaped === (shape === "shaped")))
       && (!fit || (fit === "all4" ? m[c].every(n => n > 0) : m[c].some(n => n === 0))))
     .map(c => [sort.key(c, m), c]).sort((a, b) => a[0] - b[0] || name(a[1]).localeCompare(name(b[1]))).map(([, c]) => c);
   $("#count").textContent = `${codes.length} flag${codes.length === 1 ? "" : "s"}`;
@@ -944,6 +945,7 @@ async function selectFlag(c) {
   box.replaceChildren(
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
+        DB.flags[c].review ? h("p", { class: "small review-note" }, `To review: ${DB.flags[c].review}.`) : null,
         sameFlagAs(c).length ? h("p", { class: "small muted" }, `Same flag as ${sameFlagAs(c).map(name).join(", ")}: used once.`) : null,
         DB.flags[c].credit ? h("p", { class: "small muted" }, h("a", { href: DB.flags[c].credit.page, target: "_blank", rel: "noopener" }, "Wikimedia Commons"),
           ` · ${DB.flags[c].credit.licence}${DB.flags[c].credit.artist ? ` · ${DB.flags[c].credit.artist}` : ""}`) : null,
