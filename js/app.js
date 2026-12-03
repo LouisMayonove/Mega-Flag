@@ -40,7 +40,9 @@ function categoryOf(c) {
   for (const k of ["countries", "regions", "provinces", "unrecognised", "orgs", "pride", "signals", "historical"]) if (sets.includes(k)) return k;
   return c.startsWith("us-") ? "us" : "territories";
 }
-const SIDE_TEXT = { top: "Above", bottom: "Below", left: "On the left", right: "On the right" };
+const SIDE_TEXT = { top: "↑ Above it", bottom: "↓ Under it", left: "← Left of it", right: "→ Right of it" };
+const SIDE_ARROW = { top: "↑", right: "→", bottom: "↓", left: "←" };
+const STEP = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
 
 /* ------------------------------------------------------------------ helpers */
 const $ = s => document.querySelector(s);
@@ -69,6 +71,7 @@ function download(filename, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 const tip = $("#tooltip");
+const DETAIL = $("#detail");           // the flag detail of Explore, moved inside the grid
 function showTip(html, ev) {
   tip.innerHTML = html;
   tip.classList.add("show");
@@ -88,6 +91,10 @@ const opt = {
   marks: false,         // dashed marks on weak joins and on filled-in gaps
   rotate: false,        // the search may turn flags upside down
 };
+const OPT_DEFAULTS = { ...opt };
+// the settings kept between visits (localStorage)
+const KEPT = ["rows", "cols", "time", "nolimit", "simplicity", "cantons", "watch", "slow", "threshold", "marks", "rotate"];
+const STORE = "megaflag-settings";
 
 /* ------------------------------------------------------------------ flag data */
 /* Edges with the corner wedges dropped (see core.dropCornerWedges): data/shallow.js holds
@@ -178,6 +185,30 @@ for (const c of ALL_CODES) DOMINANT[c] = Object.entries(DB.flags[c].colors || { 
 const COLOURS = Object.keys(PAL).filter(k => ALL_CODES.some(c => DOMINANT[c] === k));
 // whole: only flags that fill their whole tile (no Nepal, no swallowtail or pennant)
 const choice = { categories: ["countries", "territories"], colours: [...COLOURS], whole: false };
+const CHOICE_DEFAULTS = { categories: [...choice.categories], colours: [...COLOURS], whole: false };
+function saveSettings() {
+  try {
+    const o = {};
+    for (const k of KEPT) o[k] = opt[k];
+    localStorage.setItem(STORE, JSON.stringify({ opt: o, choice }));
+  } catch (e) { /* private mode: not kept */ }
+}
+/** the settings of the last visit, if any */
+function loadSettings() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { saved = null; }
+  if (!saved) return;
+  for (const k of KEPT) if (saved.opt && k in saved.opt && typeof saved.opt[k] === typeof OPT_DEFAULTS[k]) opt[k] = saved.opt[k];
+  setChoice(saved.choice || {});
+}
+/** categories, colours and "whole" from saved or shared settings; unknown names are dropped */
+function setChoice(c) {
+  const cats = (c.categories || []).filter(k => CATEGORIES.some(([o]) => o === k));
+  const cols = (c.colours || []).filter(k => COLOURS.includes(k));
+  if (cats.length) choice.categories = cats;
+  if (cols.length) choice.colours = cols;
+  if (typeof c.whole === "boolean") choice.whole = c.whole;
+}
 /** the flags of these categories, mostly in these colours, the same flag once */
 const flagsOf = (categories, colours, whole = choice.whole) =>
   oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c]) && !(whole && DB.flags[c].shaped)));
@@ -204,6 +235,12 @@ function scoreTableOf() {
 }
 /** score of side `side` of a against b (b beyond that side) */
 const scoreOf = (a, side, b) => core.pairScore(scoreTableOf(), a, side, b);
+/** a score as a percentage (no % sign): whole, except a score just under the threshold that would
+ *  round up to it, which is shown with one decimal, rounded down (69.6, not 70) */
+function pctText(v, t = opt.threshold) {
+  const p = v * 100;
+  return p < t && Math.round(p) >= t ? (Math.floor(p * 10) / 10).toFixed(1) : String(Math.round(p));
+}
 // Flags may touch where their sides score `threshold` (%) or more; a side with nothing that
 // reaches it takes its best-scoring flags ("weak" matches), so that every side has a neighbour.
 // With the upside-down option on (and its scores loaded), the flags' twins are in too.
@@ -225,7 +262,7 @@ function weakMatches(set = opt.set, threshold = opt.threshold) {
 }
 
 /* ------------------------------------------------------------------ images */
-const imgPromises = new Map(), imgReady = new Map();
+const imgPromises = new Map(), imgReady = new Map(), imgAt = new Map();
 let canRead = null;                   // can pixels be read back? (not when opened from disk)
 const fileOf = c => DB.flags[c].image || c;
 // flags that are not 3:2 come as a tile where only plain background was widened or narrowed
@@ -241,6 +278,7 @@ function loadImg(c) {
           catch (e) { canRead = false; }
         }
         imgReady.set(file, im);
+        imgAt.set(file, performance.now());
         resolve(im);
       };
       im.onerror = () => reject(new Error("cannot load " + file));
@@ -413,19 +451,29 @@ function startIntro() {
   intro.cv = canvas(1, 1);
   intro.cv.className = "intro";
   $("#stage").replaceChildren(intro.cv);
-  ensureImgs(intro.order);                // drawn as plain colour until each image is in
+  // the strip starts moving once the flags first in view are in (or after 2.5 s); until then and
+  // for any flag still loading, a block of its average colour, the image fading in over it
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const t0 = performance.now();
+  intro.still = still;
+  intro.t0 = null;
+  const first = ensureImgs(intro.order.slice(0, 60));
+  const go = () => { if (intro.t0 === null) intro.t0 = performance.now(); };
+  first.then(go); setTimeout(go, 2500);
+  ensureImgs(intro.order);
   const frame = now => {
     if (!intro.on) return;
-    drawIntro(still ? 0 : (now - t0) / 1000);
+    drawIntro(still || intro.t0 === null ? 0 : (now - intro.t0) / 1000);
     if (!still) intro.raf = requestAnimationFrame(frame);
   };
   intro.raf = requestAnimationFrame(frame);
-  if (still) addEventListener("resize", () => intro.on && drawIntro(0));
+  if (still) {
+    addEventListener("resize", () => intro.on && drawIntro(0));
+    first.then(() => intro.on && drawIntro(0));
+    ensureImgs(intro.order).then(() => intro.on && drawIntro(0));
+  }
 }
 function drawIntro(secs) {
-  const ROWS = 5, stage = $("#stage"), cv = intro.cv, order = intro.order;
+  const ROWS = 5, stage = $("#stage"), cv = intro.cv, order = intro.order, now = performance.now();
   const W = Math.max(stage.clientWidth, 260), maxH = Math.max(220, innerHeight * 0.62);
   const tw = Math.max(30, Math.min(150, Math.floor(maxH / ROWS * 1.5))), th = Math.round(tw * 2 / 3), H = ROWS * th;
   const dpr = devicePixelRatio || 1;
@@ -447,8 +495,9 @@ function drawIntro(secs) {
     for (let i = 0; i < ROWS; i++) {
       const c = order[j * ROWS + i];
       if (!c) continue;
-      if (imgReady.get(fileOf(c))) drawFitted(ctx, c, x, i * th, tw, th);
-      else { ctx.fillStyle = `rgb(${intro.colour.get(c).join(",")})`; ctx.fillRect(x, i * th, tw, th); }
+      const at = imgAt.get(fileOf(c)), fade = intro.still || at === undefined ? 1 : Math.min(1, (now - at) / 350);
+      if (!imgReady.get(fileOf(c)) || fade < 1) { ctx.fillStyle = `rgb(${intro.colour.get(c).join(",")})`; ctx.fillRect(x, i * th, tw, th); }
+      if (imgReady.get(fileOf(c))) { ctx.globalAlpha = fade; drawFitted(ctx, c, x, i * th, tw, th); ctx.globalAlpha = 1; }
     }
   }
 }
@@ -478,8 +527,10 @@ function pinned() {
 /** the big button says what it will do */
 function updateGo() {
   const n = pinned().length;
-  $("#go").textContent = n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
+  $("#go").textContent = $("#go2").textContent = n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
   $("#unpin").hidden = !show.hand.size;
+  // another search on top of this one, while a bigger mega flag may exist
+  $("#more").hidden = !(run && run.ties && run.ties.length && !run.edited && !run.complete && !run.pool && run.score < show.base.length * show.base[0].length);
 }
 
 function searchConfig() {
@@ -503,8 +554,11 @@ function searchConfig() {
 }
 function setStatus(html) { $("#status").innerHTML = html; }
 
-async function make(timeOverride) {
+/** keep: search again with the same settings and keep the bigger of the two results */
+async function make({ keep = false, noUndo = false } = {}) {
   if (run && run.pool) run.pool.stop();
+  const prev = keep && run && run.ties && run.ties.length ? run : null;
+  if (run && show.base && !intro.on && !noUndo) pushUndo();
   stopIntro();
   if (opt.rotate && !rotData) {
     setStatus("Loading the upside-down scores…");
@@ -525,13 +579,13 @@ async function make(timeOverride) {
   const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts().filter(c => !isTurned(c));
   const watching = opt.watch;
   const workers = fixed || (watching && opt.slow > 0) ? 1 : Math.max(1, Math.min(8, Math.floor((navigator.hardwareConcurrency || 2) / 2) || 1));
-  const budget = timeOverride || opt.time;
+  const budget = opt.time;
   // the time is shared by the start flags; each gets its turn on one of the workers
   cfg.time_limit = Math.max(0.05, budget * workers / starts.length);
-  const me = run = { cfg, starts, results: new Array(starts.length), ties: [], tie: 0, best: null, done: 0, t0: performance.now(), budget, fixed: fixed ? fixed.length : 0 };
+  const me = run = { cfg, starts, results: new Array(starts.length), ties: [], tie: 0, best: null, done: 0, t0: performance.now(), budget, fixed: fixed ? fixed.length : 0, prev };
   closePicker();
   show.filled = null;
-  $("#go").hidden = true; $("#stop").hidden = false;
+  $("#go").hidden = $("#go2").hidden = true; $("#stop").hidden = false;
   $("#actions").hidden = true;
   $("#progress").hidden = false;
   $("#watch").hidden = !watching;
@@ -558,7 +612,7 @@ async function make(timeOverride) {
   clearInterval(tick); clearTimeout(deadline);
   if (run !== me) return;
   me.pool = null;
-  $("#go").hidden = false; $("#stop").hidden = true;
+  $("#go").hidden = $("#go2").hidden = false; $("#stop").hidden = true;
   $("#progress").hidden = true;
   updateGo();
   if (ok === null) return;
@@ -572,7 +626,10 @@ function progress(me) {
 }
 function finishRun(me, ok) {
   const done = me.results.filter(Boolean);
-  if (!done.length && !me.best) { setStatus("Stopped before anything was found."); return; }
+  if (!done.length && !me.best) {
+    if (me.prev) { run = me.prev; showTie(); return; }
+    setStatus("Stopped before anything was found."); return;
+  }
   const bestScore = Math.max(me.best ? me.best.score : 0, ...done.map(r => r.score));
   // every distinct mega flag with the best score, from all start flags. Flags that could swap
   // places do not make another layout: each flag is compared by its neighbours on the sides
@@ -585,7 +642,6 @@ function finishRun(me, ok) {
     if (!sideSig.has(k)) sideSig.set(k, exact[c] ? [...new Set(exact[c][s])].sort().join(",") : c);
     return sideSig.get(k);
   };
-  const STEP = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
   const canon = pl => {
     const at = new Set(pl.map(([x, y]) => x + "," + y));
     return pl.map(([x, y, c]) => [x, y, core.SIDES.map(s => at.has(x + STEP[s][0] + "," + (y + STEP[s][1])) ? sigOf(c, s) : "").join("|")]);
@@ -630,6 +686,18 @@ function finishRun(me, ok) {
   me.complete = ok && done.length === me.starts.length && done.every(r => r.complete);
   me.stopped = !ok && !me.timedOut;          // the Stop button, not the time running out
   me.tie = 0;
+  // "Keep searching": the bigger of the two results stays, with the time of both
+  const p = me.prev;
+  me.prev = null;
+  if (p) {
+    if (me.score > p.score) me.budget += p.budget;
+    else {
+      p.budget += me.budget;
+      if (me.score === p.score && me.complete) p.complete = true;
+      p.note = me.stopped ? "" : "another search found nothing bigger";
+      run = p;
+    }
+  }
   showTie();
   document.dispatchEvent(new Event("megaflag:run"));
 }
@@ -656,6 +724,7 @@ function showTie() {
   $("#fill").hidden = !show.grid.flat().some(c => !c);
   updateGo();
   describe();
+  updateHash();
 }
 function describe() {
   const me = run, g = show.base, rows = g.length, cols = g[0].length;
@@ -663,8 +732,9 @@ function describe() {
   const joinText = (joins, t) => {
     if (!joins.length) return "";
     const weak = joins.filter(v => v < t / 100).length;
+    // the weak joins: a button that shows (or hides) them on the mega flag
     return ` · joins ${pct(joins.reduce((a, v) => a + v, 0) / joins.length)} on average` +
-      (weak ? ` · <span class="note">${weak} below ${t}%</span>` : "");
+      (weak ? ` · <button type="button" class="note" data-act="marks" title="${opt.marks ? "hide the marks" : "mark them on the mega flag"}">${weak} below ${t}%${opt.marks ? " (marked)" : ""}</button>` : "");
   };
   if (me.edited) {
     const n = g.flat().filter(Boolean).length, p = pinned().length;
@@ -677,7 +747,7 @@ function describe() {
   let text = `<b>${me.score} flag${me.score === 1 ? "" : "s"}</b> · ${rows} × ${cols}${me.fixed ? ` · around ${me.fixed} pinned` : ""}`;
   if (me.stopped) text += " · stopped";
   else if (!full && me.complete) text += " · the most possible";
-  else if (!full) text += ` · best in ${me.budget >= 60 ? `${me.budget / 60} min` : `${me.budget} s`}`;
+  else if (!full) text += ` · best in ${me.budget >= 60 ? `${+(me.budget / 60).toFixed(1)} min` : `${me.budget} s`}${me.note ? ` (${me.note})` : ""}`;
   text += joinText(core.joinScores(me.ties[me.tie], scoreOf).map(j => j[3]), me.cfg.threshold);
   setStatus(text + fillText());
 }
@@ -704,14 +774,25 @@ async function drawStage(grid, filled) {
   const rows = grid.length, cols = grid[0].length;
   const avail = Math.max(stage.clientWidth, 260);
   const maxH = Math.max(220, innerHeight * 0.62);
-  const tw = Math.max(12, Math.min(160, Math.floor(avail / cols), Math.floor(maxH / rows * 1.5)));
+  // on touch screens a cell stays big enough to tap: the stage scrolls sideways instead
+  const minTw = matchMedia("(pointer: coarse)").matches ? 48 : 12;
+  const tw = Math.max(minTw, Math.min(160, Math.floor(avail / cols), Math.floor(maxH / rows * 1.5)));
   const token = show.token = {};
   const cv = await renderMega(grid, tw, devicePixelRatio || 1, filled);
   if (show.token !== token) return;
   cv.style.width = cols * tw + "px";
   cv.className = "mega";
-  stage.replaceChildren(cv);
+  const hadFocus = show.cv && document.activeElement === show.cv;
+  show.hl = h("div", { class: "cell-hl", hidden: true });          // the cell being changed
+  show.jl = h("div", { class: "join-hl", hidden: true });          // the weakest join of a cell
+  stage.replaceChildren(cv, show.hl, show.jl);
   show.cv = cv; show.tw = tw;
+  // keyboard: the grid takes the focus; arrows move, Enter changes, P pins, Delete removes
+  cv.tabIndex = 0;
+  cv.setAttribute("role", "application");
+  cv.setAttribute("aria-label", "Mega flag. Arrow keys move between cells, Enter changes the flag, P pins it, Delete removes it.");
+  if (!show.focus || show.focus[0] >= cols || show.focus[1] >= rows) show.focus = [0, 0];
+
   // a blue dot on the flags placed by hand (not in the downloaded image)
   if (show.hand.size && !filled) {
     const ctx = cv.getContext("2d"), th = Math.round(tw * 2 / 3), r = Math.max(3, tw / 18);
@@ -752,24 +833,100 @@ async function drawStage(grid, filled) {
   cv.addEventListener("click", ev => {
     if (run && run.pool) return;           // not while searching
     const r = cv.getBoundingClientRect();
-    openPicker(Math.floor((ev.clientX - r.left) / r.width * cols), Math.floor((ev.clientY - r.top) / r.height * rows), ev);
+    const x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
+    show.focus = [x, y];
+    openPicker(x, y);
   });
   cv.addEventListener("mousemove", ev => {
     const r = cv.getBoundingClientRect();
     const x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
     const c = grid[y] && grid[y][x];
+    showWeakestJoin(grid, x, y);
     if (!c) { showTip('<span class="tt-muted">empty: click to place a flag</span>', ev); return; }
     if (Fictional.isFake(c)) {
       const f = Fictional.get(c);
       showTip(`<b>Made-up flag</b><br>${esc(f.kind)}<br><span class="tt-muted">${f.exact ? "matches all its neighbours" : "its edges roughly match its neighbours"}</span>`, ev);
     } else if (filled && filled.reusedAt.has(y + "," + x)) {
-      showTip(`<b>${esc(name(c))}</b><br><span class="tt-muted">${filled.inSearch.has(c) ? "used again to fill a gap" : "fills a gap; the search did not use it"}</span>`, ev);
-    } else showTip(`<b>${esc(name(c))}</b><br><span class="tt-muted">${show.hand.has(x + "," + y) ? "pinned · " : ""}click to change or pin</span>`, ev);
+      showTip(`<b>${esc(name(c))}</b>${joinsTip(grid, x, y)}<br><span class="tt-muted">${filled.inSearch.has(c) ? "used again to fill a gap" : "fills a gap; the search did not use it"}</span>`, ev);
+    } else showTip(`<b>${esc(name(c))}</b>${joinsTip(grid, x, y)}<br><span class="tt-muted">${show.hand.has(x + "," + y) ? "pinned · " : ""}click to change or pin</span>`, ev);
   });
-  cv.addEventListener("mouseleave", hideTip);
+  cv.addEventListener("mouseleave", () => { hideTip(); show.jl.hidden = true; });
+  cv.addEventListener("focus", () => { if (!(run && run.pool)) focusCell(...show.focus); });
+  cv.addEventListener("blur", () => { if ($("#picker").hidden) show.hl.hidden = true; });
+  cv.addEventListener("keydown", ev => {
+    if (run && run.pool) return;
+    let [x, y] = show.focus;
+    const g = show.base;
+    if (ev.key === "ArrowLeft") x = Math.max(0, x - 1);
+    else if (ev.key === "ArrowRight") x = Math.min(cols - 1, x + 1);
+    else if (ev.key === "ArrowUp") y = Math.max(0, y - 1);
+    else if (ev.key === "ArrowDown") y = Math.min(rows - 1, y + 1);
+    else if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openPicker(x, y, { keyboard: true }); return; }
+    else if ((ev.key === "p" || ev.key === "P") && !ev.ctrlKey && !ev.metaKey) { if (g[y][x]) togglePinAt(x, y); return; }
+    else if (ev.key === "Delete" || ev.key === "Backspace") { if (g[y][x]) { ev.preventDefault(); setCell(x, y, null); } return; }
+    else return;
+    ev.preventDefault();
+    focusCell(x, y);
+  });
+  if (hadFocus) cv.focus({ preventScroll: true });
+}
+/** the cell (x, y) of the mega flag on the page, in CSS pixels relative to the stage */
+function cellBox(x, y) {
+  const cv = show.cv, tw = show.tw, th = Math.round(tw * 2 / 3);
+  return { left: cv.offsetLeft + x * tw, top: cv.offsetTop + y * th, width: tw, height: th };
+}
+/** outline a cell (the keyboard's cell, or the one the picker changes) */
+function outlineCell(x, y) {
+  if (!show.hl) return;
+  const b = cellBox(x, y);
+  Object.assign(show.hl.style, { left: b.left + "px", top: b.top + "px", width: b.width + "px", height: b.height + "px" });
+  show.hl.hidden = false;
+}
+function focusCell(x, y) {
+  show.focus = [x, y];
+  outlineCell(x, y);
+  const c = show.base && show.base[y] && show.base[y][x];
+  $("#announce").textContent = `Row ${y + 1}, column ${x + 1}: ${c ? name(c) : "empty"}${show.hand.has(x + "," + y) ? ", pinned" : ""}.`;
+}
+/** the scores of a cell's joins with its real neighbours: [[side, score], ...] */
+function cellJoins(grid, x, y) {
+  const c = grid[y] && grid[y][x], out = [];
+  if (!c || Fictional.isFake(c)) return out;
+  for (const s of SIDES) {
+    const n = grid[y + STEP[s][1]] && grid[y + STEP[s][1]][x + STEP[s][0]];
+    if (n && !Fictional.isFake(n)) out.push([s, scoreOf(c, s, n)]);
+  }
+  return out;
+}
+const joinThreshold = () => run && run.cfg && !run.edited ? run.cfg.threshold : opt.threshold;
+function joinsTip(grid, x, y) {
+  const joins = cellJoins(grid, x, y), t = joinThreshold();
+  if (!joins.length) return "";
+  return '<br><span class="tt-joins">' + joins.map(([s, v]) => {
+    const txt = `${SIDE_ARROW[s]} ${pctText(v, t)}`;
+    return v < t / 100 ? `<span class="tt-weak">${txt}</span>` : txt;
+  }).join(" · ") + "</span>";
+}
+/** a bar on the weakest join of the cell under the pointer: orange when below the threshold */
+function showWeakestJoin(grid, x, y) {
+  const jl = show.jl;
+  if (!jl) return;
+  const joins = cellJoins(grid, x, y);
+  if (!joins.length) { jl.hidden = true; return; }
+  const [s, v] = joins.reduce((a, b) => b[1] < a[1] ? b : a);
+  const b = cellBox(x, y), w = Math.max(4, Math.round(show.tw / 28));
+  const vertical = s === "left" || s === "right";
+  const len = (vertical ? b.height : b.width) * 0.6;
+  const pos = vertical
+    ? { left: b.left + (s === "right" ? b.width : 0) - w / 2, top: b.top + (b.height - len) / 2, width: w, height: len }
+    : { left: b.left + (b.width - len) / 2, top: b.top + (s === "bottom" ? b.height : 0) - w / 2, width: len, height: w };
+  for (const k of Object.keys(pos)) jl.style[k] = pos[k] + "px";
+  jl.style.background = v < joinThreshold() / 100 ? "#e07b12" : "#2e9e5b";
+  jl.hidden = false;
 }
 
-async function fillGaps() {
+async function fillGaps({ again = false } = {}) {
+  if (!again) pushUndo(show.filled ? "Filling removed" : "Gaps filled");
   if (show.filled) { show.filled = null; drawStage(show.base, null); $("#fill").textContent = "Fill the gaps"; describe(); return; }
   const btn = $("#fill");
   btn.disabled = true;
@@ -807,9 +964,49 @@ async function fillGaps() {
   describe();
 }
 
-async function downloadPng() {
-  const cv = await renderMega(show.grid, 300, 1, show.filled);
-  cv.toBlob(b => download(`mega-flag-${run.score}-flags${show.filled ? "-filled" : ""}.png`, b));
+/** the mega flag as a PNG; with names, a key under it names the flags row by row */
+async function megaPng(withNames) {
+  const grid = show.grid, tw = 300, mega = await renderMega(grid, tw, 1, show.filled);
+  if (!withNames) return mega;
+  const W = mega.width, font = Math.max(18, Math.round(tw / 13)), lh = Math.round(font * 1.45), pad = Math.round(font * 1.2);
+  const ctx0 = canvas(1, 1).getContext("2d");
+  ctx0.font = `${font}px system-ui, sans-serif`;
+  const lines = [];
+  grid.forEach((row, y) => {
+    const words = row.map(c => !c ? "(empty)" : Fictional.isFake(c) ? "(made up)" : name(c));
+    let line = `Row ${y + 1}: `;
+    for (let i = 0; i < words.length; i++) {
+      const piece = words[i] + (i < words.length - 1 ? " · " : "");
+      if (ctx0.measureText(line + piece).width > W - 2 * pad && line.trim()) { lines.push(line); line = "    "; }
+      line += piece;
+    }
+    lines.push(line);
+  });
+  const out = canvas(W, mega.height + 2 * pad + lines.length * lh);
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(mega, 0, 0);
+  ctx.fillStyle = "#191919"; ctx.font = `${font}px system-ui, sans-serif`; ctx.textBaseline = "top";
+  lines.forEach((l, i) => ctx.fillText(l, pad, mega.height + pad + i * lh));
+  return out;
+}
+const canShareFiles = (() => {
+  try { return matchMedia("(pointer: coarse)").matches && !!navigator.canShare && navigator.canShare({ files: [new File([""], "x.png", { type: "image/png" })] }); }
+  catch (e) { return false; }
+})();
+async function downloadPng(withNames = false) {
+  const cv = await megaPng(withNames);
+  const n = show.base.flat().filter(Boolean).length;
+  const file = `mega-flag-${n}-flags${show.filled ? "-filled" : ""}${withNames ? "-names" : ""}.png`;
+  cv.toBlob(async b => {
+    // on a phone: the share sheet, with the link
+    if (canShareFiles) {
+      updateHash();
+      try { await navigator.share({ files: [new File([b], file, { type: "image/png" })], title: "Mega Flag", text: location.href }); return; }
+      catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    download(file, b);
+  });
 }
 
 /* ------------------------------------------------------------------ changing the grid by hand */
@@ -818,15 +1015,132 @@ function edited() {
   run.edited = true;
   show.filled = null;
   $("#ties").hidden = true;
+  $("#actions").hidden = false; $("#hint").hidden = false;
   $("#fill").textContent = "Fill the gaps"; $("#fill").hidden = !show.base.flat().some(c => !c);
   drawStage(show.base, null);
   updateGo();
   describe();
+  updateHash();
+}
+/** put a flag in a cell (null: empty it); a flag placed by hand is pinned */
+function setCell(x, y, c) {
+  pushUndo(c ? `${name(c)} placed` : "Flag removed");
+  show.base[y][x] = c;
+  const key = x + "," + y;
+  if (c) show.hand.add(key); else show.hand.delete(key);
+  closePicker(); edited();
+  if (show.kbd) focusCell(x, y);
+}
+function togglePinAt(x, y) {
+  pushUndo();
+  const key = x + "," + y;
+  if (show.hand.has(key)) show.hand.delete(key); else show.hand.add(key);
+  closePicker(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe();
+  updateHash();
+  if (show.kbd) focusCell(x, y);
+}
+
+/* ------------------------------------------------------------------ undo */
+// Each change to the mega flag first saves how it was; Ctrl+Z goes back, Ctrl+Shift+Z forward.
+const undo = { back: [], fwd: [] };
+const snapshot = () => ({ run, edited: run.edited, tie: run.tie, base: show.base.map(r => r.slice()), hand: new Set(show.hand), filled: show.filled });
+function pushUndo(label) {
+  if (!run || !show.base || run.pool) return;
+  undo.back.push(snapshot());
+  if (undo.back.length > 40) undo.back.shift();
+  undo.fwd = [];
+  $("#undo").hidden = false;
+  if (label) toast(label, "Undo", undoStep);
+}
+function restore(sn) {
+  run = sn.run; run.edited = sn.edited; run.tie = sn.tie;
+  show.base = sn.base.map(r => r.slice()); show.hand = new Set(sn.hand); show.filled = sn.filled;
+  closePicker();
+  $("#actions").hidden = false; $("#hint").hidden = false;
+  $("#ties").hidden = run.edited || run.ties.length < 2;
+  $("#tie-label").textContent = `layout ${run.tie + 1} of ${run.ties.length}`;
+  $("#fill").textContent = show.filled ? "Remove the filling" : "Fill the gaps";
+  $("#fill").hidden = !show.base.flat().some(c => !c);
+  drawStage(show.filled ? show.filled.result.grid : show.base, show.filled);
+  updateGo(); describe(); updateHash();
+}
+function undoStep() {
+  if (run && run.pool || !undo.back.length) return;
+  undo.fwd.push(snapshot());
+  restore(undo.back.pop());
+  $("#undo").hidden = !undo.back.length;
+  hideToast();
+}
+function redoStep() {
+  if (run && run.pool || !undo.fwd.length) return;
+  undo.back.push(snapshot());
+  restore(undo.fwd.pop());
+  $("#undo").hidden = false;
+}
+let toastTimer = 0;
+/** a short message at the bottom of the screen, with one action */
+function toast(text, action, onAction) {
+  let t = $("#toast");
+  if (!t) { t = h("div", { id: "toast", class: "toast", role: "status" }); document.body.append(t); }
+  t.replaceChildren(h("span", null, text), action ? h("button", { type: "button", onclick: onAction }, action) : null);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 5000);
+}
+function hideToast() { const t = $("#toast"); if (t) t.hidden = true; }
+
+/* ------------------------------------------------------------------ the link */
+// The mega flag on the page and the settings it was made with, in the address: #s=5x5&f=fr.de._...
+function encodeState() {
+  const g = show.base, q = new URLSearchParams();
+  q.set("s", `${g.length}x${g[0].length}`);
+  q.set("f", g.flat().map(c => c && !Fictional.isFake(c) ? c : "_").join("."));
+  const pins = [...show.hand].filter(k => { const [x, y] = k.split(",").map(Number); return g[y] && g[y][x]; });
+  if (pins.length) q.set("p", pins.map(k => k.replace(",", "-")).join("."));
+  q.set("t", opt.threshold);
+  q.set("c", choice.categories.join("."));
+  if (choice.colours.length < COLOURS.length) q.set("k", choice.colours.join("."));
+  if (choice.whole) q.set("w", "1");
+  if (opt.rotate) q.set("r", "1");
+  return q.toString();
+}
+function updateHash() {
+  if (!show.base || (run && run.pool)) return;
+  history.replaceState(null, "", "#" + encodeState());
+}
+/** a mega flag from the address, if there is one */
+async function readHash() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  const size = /^(\d+)x(\d+)$/.exec(q.get("s") || ""), cells = (q.get("f") || "").split(".");
+  if (!size) return false;
+  const rows = Math.min(30, +size[1]), cols = Math.min(30, +size[2]);
+  if (!rows || !cols || cells.length !== rows * cols) return false;
+  if (q.get("t")) opt.threshold = Math.max(50, Math.min(99, +q.get("t") || 70));
+  setChoice({ categories: (q.get("c") || "").split("."), colours: q.get("k") ? q.get("k").split(".") : [...COLOURS], whole: q.get("w") === "1" });
+  opt.rotate = q.get("r") === "1";
+  if (opt.rotate) await loadRot().catch(() => { opt.rotate = false; });
+  applyChoice();
+  const ok = c => c !== "_" && DB.flags[c] && (!isTurned(c) || rotData);
+  const grid = Array.from({ length: rows }, (_, y) => Array.from({ length: cols }, (_, x) => ok(cells[y * cols + x]) ? cells[y * cols + x] : null));
+  if (!grid.flat().some(Boolean)) return false;
+  stopIntro();
+  opt.rows = rows; opt.cols = cols; opt.nolimit = false;
+  run = { cfg: { flag_set: opt.set, threshold: opt.threshold, mode: "rect", max_rows: rows, max_cols: cols }, ties: [], tie: 0, score: 0, edited: true };
+  show.base = grid;
+  show.hand = new Set((q.get("p") || "").split(".").filter(Boolean).map(k => k.replace("-", ",")).filter(k => { const [x, y] = k.split(",").map(Number); return grid[y] && grid[y][x]; }));
+  edited();
+  return true;
+}
+async function copyLink() {
+  updateHash();
+  try { await navigator.clipboard.writeText(location.href); toast("Link copied: it opens this mega flag."); }
+  catch (e) { toast("Copy the address in the address bar: it opens this mega flag."); }
 }
 /** [[x, y, code], ...] of a grid */
 const placementsOf = g => g.flatMap((row, y) => row.flatMap((c, x) => c && !Fictional.isFake(c) ? [[x, y, c]] : []));
 function clearGrid() {
   if (run && run.pool) return;
+  pushUndo("Grid cleared");
   const rows = opt.nolimit ? show.base.length : opt.rows, cols = opt.nolimit ? show.base[0].length : opt.cols;
   show.base = Array.from({ length: rows }, () => new Array(cols).fill(null));
   show.hand = new Set();
@@ -835,6 +1149,7 @@ function clearGrid() {
 /** the size setting changed: a grid changed by hand takes the new size (flags beyond it go) */
 function resizeGrid() {
   if (!run || !run.edited || run.pool || opt.nolimit || !show.base) return;
+  pushUndo();
   const g = show.base;
   show.base = Array.from({ length: opt.rows }, (_, y) => Array.from({ length: opt.cols }, (_, x) => (g[y] && g[y][x]) || null));
   show.hand = new Set([...show.hand].filter(k => { const [x, y] = k.split(",").map(Number); return x < opt.cols && y < opt.rows; }));
@@ -857,36 +1172,29 @@ function candidatesAt(x, y) {
              fits: nbs.every(([s, n]) => adj[c][s].includes(n)), scored: sc.length > 0 };
   }).sort((a, b) => b.fits - a.fits || b.min - a.min || b.avg - a.avg || name(a.c).localeCompare(name(b.c)));
 }
-function openPicker(x, y, ev) {
+function openPicker(x, y, { keyboard = false } = {}) {
   const g = show.base, cur = g[y] && g[y][x];
   if (cur === undefined) return;
+  show.kbd = keyboard;
   hideTip();
   const box = $("#picker");
   const list = h("div", { class: "picker-list" });
   const cands = candidatesAt(x, y), nFit = cands.filter(k => k.fits).length;
   const key = x + "," + y, isPinned = show.hand.has(key);
-  // a flag placed by hand is pinned
-  const put = c => {
-    g[y][x] = c;
-    if (c) show.hand.add(key); else show.hand.delete(key);
-    closePicker(); edited();
-  };
-  const togglePin = () => {
-    if (isPinned) show.hand.delete(key); else show.hand.add(key);
-    closePicker(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe();
-  };
+  const put = c => setCell(x, y, c);
+  const togglePin = () => togglePinAt(x, y);
   const button = k => h("button", { type: "button", class: (k.fits ? "" : "nofit ") + (k.c === cur ? "current" : ""),
-    title: name(k.c) + (k.scored ? `: weakest join ${Math.round(k.min * 100)}%, average ${Math.round(k.avg * 100)}%` : "") +
+    title: name(k.c) + (k.scored ? `: weakest join ${pctText(k.min)}%, average ${pctText(k.avg)}%` : "") +
       (k.fits ? "" : " (below the threshold: its joins will be marked in orange)"),
     onclick: () => put(k.c) },
-    flagImg(k.c), h("span", null, name(k.c)), k.scored ? h("small", null, `${Math.round(k.min * 100)}%`) : null);
+    flagImg(k.c), h("span", null, name(k.c)), k.scored ? h("small", null, `${pctText(k.min)}%`) : null);
   const fill = q => {
     const shown = cands.filter(k => !q || name(k.c).toLowerCase().includes(q.toLowerCase()));
     const ok = shown.filter(k => k.fits), rest = shown.filter(k => !k.fits);
     list.replaceChildren(...ok.map(button));
     if (!shown.length) list.append(h("p", { class: "empty" }, "No flag with that name."));
     else if (!ok.length && !q) list.append(h("p", { class: "empty" }, "No unused flag reaches the threshold with all its neighbours here."));
-    if (rest.length) list.append(h("p", { class: "below" }, "Below the threshold (weakest join shown):"), ...rest.map(button));
+    if (rest.length) list.append(h("p", { class: "below" }, `Not quite (under ${opt.threshold}%, weakest join shown):`), ...rest.map(button));
   };
   const filter = h("input", { type: "search", placeholder: `Find a flag (${nFit} fit, best first)…`, oninput: e => fill(e.target.value) });
   box.replaceChildren(
@@ -895,16 +1203,44 @@ function openPicker(x, y, ev) {
       cur ? h("button", { class: "btn small pin", type: "button", title: isPinned ? "let the next search move or replace it" : "keep it here when you make a new mega flag",
         onclick: togglePin }, isPinned ? "Unpin" : "Pin here") : null,
       cur ? h("button", { class: "btn small", type: "button", onclick: () => put(null) }, "Remove") : null,
-      h("button", { class: "btn small", type: "button", "aria-label": "close", onclick: closePicker }, "✕")),
-    filter, list);
+      h("button", { class: "btn small", type: "button", "aria-label": "close", onclick: () => closePicker() }, "✕")),
+    filter, list,
+    cur && !Fictional.isFake(cur) && setCodes().includes(unturned(cur))
+      ? h("button", { class: "link", type: "button", onclick: () => { closePicker(); selectFlag(unturned(cur)); } }, `See ${name(unturned(cur))} in Explore`) : null);
   fill("");
   box.hidden = false;
-  const r = box.getBoundingClientRect();
-  box.style.left = Math.max(8, Math.min(ev.clientX + 10, innerWidth - r.width - 8)) + "px";
-  box.style.top = Math.max(8, Math.min(ev.clientY + 10, innerHeight - r.height - 8)) + "px";
-  if (matchMedia("(hover: hover)").matches) filter.focus();
+  outlineCell(x, y);
+  placePicker(box, x, y);
+  if (keyboard || matchMedia("(hover: hover)").matches) filter.focus();
 }
-function closePicker() { $("#picker").hidden = true; }
+/** next to the cell, on the side with the most room; on a phone, a sheet at the bottom (CSS),
+ *  the page scrolled so that the cell shows above it */
+function placePicker(box, x, y) {
+  const r = box.getBoundingClientRect(), c = show.cv.getBoundingClientRect();
+  const cw = c.width / show.base[0].length, ch = c.height / show.base.length;
+  const cell = { left: c.left + x * cw, top: c.top + y * ch, right: c.left + (x + 1) * cw, bottom: c.top + (y + 1) * ch };
+  if (matchMedia("(max-width: 640px)").matches) {
+    const free = innerHeight - r.height - 8;
+    if (cell.bottom > free || cell.top < 0) scrollBy({ top: cell.top - Math.max(8, (free - ch) / 2), behavior: "smooth" });
+    return;
+  }
+  const roomR = innerWidth - cell.right, roomL = cell.left;
+  let left;
+  if (roomR >= r.width + 16) left = cell.right + 10;
+  else if (roomL >= r.width + 16) left = cell.left - r.width - 10;
+  else left = Math.max(8, Math.min(cell.left, innerWidth - r.width - 8));
+  let top = roomR >= r.width + 16 || roomL >= r.width + 16 ? cell.top - 20
+    : innerHeight - cell.bottom >= r.height + 16 ? cell.bottom + 10 : cell.top - r.height - 10;
+  top = Math.max(8, Math.min(top, innerHeight - r.height - 8));
+  box.style.left = left + "px"; box.style.top = top + "px";
+}
+/** with the keyboard, the focus goes back to the grid */
+function closePicker() {
+  const was = !$("#picker").hidden;
+  $("#picker").hidden = true;
+  if (show.hl && document.activeElement !== show.cv) show.hl.hidden = true;
+  if (was && show.kbd && show.cv) { show.cv.focus({ preventScroll: true }); focusCell(...show.focus); }
+}
 
 /* ------------------------------------------------------------------ watching the search */
 const watch = { snap: null, view: null };
@@ -1006,18 +1342,56 @@ function renderGrid() {
     .sort((a, b) => dir * (a[0] - b[0]) || (sort === SORTS.name ? dir : 1) * name(a[1]).localeCompare(name(b[1])))
     .map(([, c]) => c);
   $("#count").textContent = `${codes.length} flag${codes.length === 1 ? "" : "s"}`;
-  $("#grid").replaceChildren(...codes.map(c => h("button", { class: "tile" + (c === selected ? " on" : ""), type: "button", title: name(c), onclick: () => selectFlag(c) },
+  const more = [shape, fit].filter(Boolean).length;
+  $("#f-more").textContent = (moreFilters() ? "Fewer filters" : "More filters") + (more ? ` (${more})` : "");
+  $("#grid").replaceChildren(...codes.map(c => h("button", { class: "tile" + (c === selected ? " on" : ""), type: "button", title: name(c), "data-code": c, onclick: () => selectFlag(c) },
     flagImg(c), h("span", null, name(c)), sort.note ? h("small", null, sort.note(c, m)) : null)));
+  placeDetail();
+}
+const moreFilters = () => !$("#more-filters").hidden;
+/** the flag detail opens as a row of the grid, under the row of the flag chosen */
+function placeDetail() {
+  if (DETAIL.hidden || !selected) return;
+  const grid = $("#grid");
+  grid.after(DETAIL);                    // out of the grid while the rows are measured
+  const tile = grid.querySelector(`.tile[data-code="${CSS.escape(selected)}"]`);
+  if (!tile) { grid.prepend(DETAIL); return; }
+  let last = tile;
+  while (last.nextElementSibling && last.nextElementSibling.offsetTop === tile.offsetTop) last = last.nextElementSibling;
+  last.after(DETAIL);
+}
+/** a new mega flag with these flags pinned in the middle: [[dx, dy, code], ...] */
+function makeWith(list) {
+  if (run && run.pool) return;
+  const rows = opt.nolimit ? 5 : opt.rows, cols = opt.nolimit ? 5 : opt.cols;
+  const xs = list.map(([dx]) => dx), ys = list.map(([, dy]) => dy);
+  const cx = Math.max(-Math.min(...xs), Math.min(cols - 1 - Math.max(...xs), Math.floor((cols - 1) / 2)));
+  const cy = Math.max(-Math.min(...ys), Math.min(rows - 1 - Math.max(...ys), Math.floor((rows - 1) / 2)));
+  if (run && show.base) pushUndo();
+  stopIntro();
+  show.base = Array.from({ length: rows }, () => new Array(cols).fill(null));
+  show.hand = new Set();
+  for (const [dx, dy, c] of list) {
+    const x = cx + dx, y = cy + dy;
+    if (show.base[y] && x >= 0 && x < cols) { show.base[y][x] = c; show.hand.add(x + "," + y); }
+  }
+  if (!run) run = { cfg: { flag_set: opt.set, threshold: opt.threshold, mode: "rect", max_rows: rows, max_cols: cols }, ties: [], tie: 0, score: 0, edited: true };
+  $(".maker").scrollIntoView({ behavior: "smooth", block: "start" });
+  make({ noUndo: true });
 }
 function flagImg(c, cls = "") {
   return h("img", { src: srcOf(c), alt: "", loading: "lazy", class: (DB.flags[c].shaped ? "shaped " : "") + (isTurned(c) ? "turned " : "") + cls });
 }
 async function selectFlag(c) {
   selected = c;
-  renderGrid();
-  const box = $("#detail");
+  const box = DETAIL;
   box.hidden = false;
+  renderGrid();
   const adj = adjacency(), weak = weakMatches(), t = opt.threshold / 100;
+  const lonely = [];
+  // on a phone the sides show one at a time, as tabs
+  let tab = box.dataset.flag === c && box.dataset.tab ? box.dataset.tab : "top";
+  box.dataset.flag = c; box.dataset.tab = tab;
   await ensureImgs([c]);
   const side = s => {
     const score = o => scoreOf(c, s, o);
@@ -1027,32 +1401,55 @@ async function selectFlag(c) {
     // the closest flags below the threshold, to see what lowering it would bring
     const below = setCodes().filter(o => o !== c && !list.includes(o) && score(o) < t).sort((a, b) => score(b) - score(a)).slice(0, 4);
     const compare = h("div", { class: "compare" });
-    const chip = (o, cls) => h("button", { class: "score-chip " + cls, type: "button",
-      title: `${name(o)}: ${Math.round(score(o) * 100)}%` + (cls === "weak" ? " (below the threshold: this side's best)" : cls === "below" ? " (below the threshold)" : ""),
-      onclick: () => showCompare(compare, c, s, o) }, flagImg(o), h("span", null, `${Math.round(score(o) * 100)}`));
-    return h("div", { class: "side", "data-side": s },
+    const chip = (o, cls) => {
+      const label = `${name(o)}: ${pctText(score(o))}%` + (cls === "weak" ? " (under the threshold: the best match of that flag's side)" : cls === "below" ? " (under the threshold)" : "");
+      return h("button", { class: "score-chip " + cls, type: "button", title: label, "aria-label": label,
+        onclick: () => showCompare(compare, c, s, o) }, flagImg(o), h("span", null, pctText(score(o))));
+    };
+    if (nWeak === list.length) lonely.push(s);
+    return h("div", { class: "side" + (s === tab ? " on" : ""), "data-side": s },
       h("h4", null, `${SIDE_TEXT[s]} `, h("span", { class: "muted" }, list.length ? `${list.length} flag${list.length > 1 ? "s" : ""}` : "nothing fits")),
-      nWeak ? h("p", { class: "small muted" }, "None above the threshold: best matches.") : null,
+      nWeak && nWeak === list.length ? h("p", { class: "small muted" }, "None reach the threshold: the best matches are kept.")
+        : nWeak ? h("p", { class: "small muted" }, "Dashed: below the threshold, kept as the best match for that flag's own side.") : null,
       h("div", { class: "score-chips" }, list.map(o => chip(o, isWeak(o) ? "weak" : "ok"))),
-      below.length ? h("p", { class: "small muted below-label" }, "Below the threshold:") : null,
+      below.length ? h("p", { class: "small muted below-label" }, `Not quite (under ${opt.threshold}%):`) : null,
       below.length ? h("div", { class: "score-chips" }, below.map(o => chip(o, "below"))) : null,
       compare);
   };
+  const sides = SIDES.map(side);
+  const close = () => { selected = null; box.hidden = true; renderGrid(); };
+  const colours = Object.entries(DB.flags[c].colors || {}).filter(([, v]) => v >= 0.03).sort((a, b) => b[1] - a[1]).slice(0, 4)
+    .map(([k, v]) => `${COLOUR_TEXT(k)} ${Math.round(v * 100)}%`).join(", ");
+  const tabs = h("div", { class: "side-tabs", role: "tablist" }, SIDES.map(s => h("button", { type: "button", role: "tab", "aria-selected": String(s === tab),
+    onclick: e => {
+      box.dataset.tab = s;
+      tabs.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b === e.currentTarget)));
+      sides.forEach((el, i) => el.classList.toggle("on", SIDES[i] === s));
+    } }, `${SIDE_ARROW[s]} ${(sides[SIDES.indexOf(s)].querySelector("h4 .muted") || {}).textContent || ""}`.replace(/ flags?$/, ""))));
   box.replaceChildren(
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
+        h("ul", { class: "facts" },
+          h("li", null, h("b", null, "Category: "), (CATEGORIES.find(([k]) => k === categoryOf(c)) || [, ""])[1]),
+          colours ? h("li", null, h("b", null, "Colours: "), colours) : null,
+          lonely.length ? h("li", null, h("b", null, "Nothing reaches its "), lonely.map(s => ({ top: "top", right: "right", bottom: "bottom", left: "left" })[s]).join(", ") + ` side${lonely.length > 1 ? "s" : ""} at ${opt.threshold}%`) : null),
         DB.flags[c].review ? h("p", { class: "small review-note" }, `To review: ${DB.flags[c].review}.`) : null,
         sameFlagAs(c).length ? h("p", { class: "small muted" }, `Same flag as ${sameFlagAs(c).map(name).join(", ")}: used once.`) : null,
         DB.flags[c].credit ? h("p", { class: "small muted" }, h("a", { href: DB.flags[c].credit.page, target: "_blank", rel: "noopener" }, "Wikimedia Commons"),
           ` · ${DB.flags[c].credit.licence}${DB.flags[c].credit.artist ? ` · ${DB.flags[c].credit.artist}` : ""}`) : null,
         h("p", { class: "small muted" }, "Match scores (%). Click one to compare."),
-        h("button", { class: "btn small", type: "button", onclick: () => { selected = null; box.hidden = true; renderGrid(); } }, "Close")),
-      h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: "", class: "big real" }),
+        h("div", { class: "detail-actions" },
+          h("button", { class: "btn small primary", type: "button", onclick: () => makeWith([[0, 0, c]]) }, "Make a mega flag with it"),
+          h("button", { class: "btn small", type: "button", onclick: close }, "Close"))),
+      h("figure", null, h("img", { src: `data/flags/${fileOf(c)}.png`, alt: name(c), class: "big real" }),
         h("figcaption", null, Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 ? "the flag" : "the real flag")),
       ...(Math.abs(DB.flags[c].original_aspect - 1.5) < 0.03 || DB.flags[c].shaped ? [] :
         [h("figure", null, flagImg(c, "big"), h("figcaption", null,
           DB.flags[c].tile ? "on its tile: background widened or narrowed" : "on its tile: stretched"))])),
-    h("div", { class: "sides" }, SIDES.map(side)));
+    tabs,
+    h("div", { class: "sides" }, sides),
+    h("div", { class: "detail-foot" }, h("button", { class: "btn", type: "button", onclick: () => { const t = $(`#grid .tile[data-code="${CSS.escape(c)}"]`); close(); if (t) t.scrollIntoView({ block: "center" }); } }, "Back to the flags")));
+  placeDetail();
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -1101,8 +1498,9 @@ async function showCompare(box, c, s, o) {
   const along = s === "top" || s === "bottom" ? "left to right" : "top to bottom";
   const depth = i => `${window.MEGAFLAG_PROFILES.depths[i] * 100}% in`;
   box.replaceChildren(
-    h("div", { class: "compare-head" }, h("b", null, `${name(c)} (${s}) and ${name(o)}: ${Math.round(r.score * 100)}%`),
+    h("div", { class: "compare-head" }, h("b", null, `${name(c)} (${s}) and ${name(o)}: ${pctText(r.score)}%`),
       h("button", { class: "btn small", type: "button", onclick: () => selectFlag(o) }, `Open ${name(o)}`),
+      h("button", { class: "btn small", type: "button", onclick: () => makeWith([[0, 0, c], [STEP[s][0], STEP[s][1], o]]) }, "Make one with both"),
       h("button", { class: "btn small", type: "button", "aria-label": "close", onclick: () => box.replaceChildren() }, "✕")),
     h("div", { class: "strips" },
       h("span", null, `${name(c)}, ${depth(r.depths[0])}`), stripCanvas(a),
@@ -1120,7 +1518,7 @@ function pairView(m, label, cls) {
   const first = m.side === "top" || m.side === "left" ? m.b : m.a, second = first === m.a ? m.b : m.a;
   return h("figure", { class: "pair " + cls },
     h("div", { class: "pair-flags" + (vertical ? " vertical" : "") }, flagImg(first), flagImg(second)),
-    h("figcaption", null, h("b", null, label + ` ${Math.round(m.score * 100)}%`), h("br"),
+    h("figcaption", null, h("b", null, label + ` ${pctText(m.score)}%`), h("br"),
       `${name(m.a)} (${SIDE_WORD[m.side]}) and ${name(m.b)}`));
 }
 /** the weakest pair the threshold accepts and the best one it refuses */
@@ -1147,29 +1545,65 @@ function showThresholdPreview() {
 }
 
 /* ------------------------------------------------------------------ wiring */
+/** the form fields show the settings (after they were restored or reset) */
+function syncInputs() {
+  $("#rows").value = opt.rows; $("#cols").value = opt.cols; $("#time").value = String(opt.time);
+  $("#nolimit").checked = opt.nolimit; $("#rotate").checked = opt.rotate; $("#marks").checked = opt.marks;
+  $("#threshold").value = opt.threshold; $("#simplicity").value = opt.simplicity; $("#cantons").checked = opt.cantons;
+  $("#watch-on").value = opt.watch ? String(opt.slow) : "off";
+  $("#whole").checked = choice.whole;
+  $("#size-field").classList.toggle("off", opt.nolimit);
+  $("#sets").querySelectorAll("input").forEach(b => { b.checked = choice.categories.includes(b.value); });
+}
+/* the made-up flag of the setting "accurate / simple": one gap between four flags, filled as the
+   setting asks */
+let previewToken = 0;
+async function drawFillPreview() {
+  const box = $("#fill-preview");
+  if (!box || !$("#settings").open) return;
+  const token = ++previewToken;
+  const grid = [["se", "ua", "lt"], ["fr", null, "it"], ["ro", "de", "co"]].map(r => r.map(c => c && DB.flags[c] ? c : null));
+  let res;
+  try {
+    await loadProfiles();
+    res = await Fictional.fillGaps(grid, { simplicity: opt.simplicity, cantons: opt.cantons, threshold: opt.threshold / 100,
+      profileOf: (c, s) => profileOf(c, s), real: null, edgesOf: c => edgesOf(c, LEVEL), gridOf: c => FLAGS[c] && FLAGS[c].grid });
+  } catch (e) { box.replaceChildren(); return; }
+  if (token !== previewToken) return;
+  const tw = 54, cv = await renderMega(res.grid, tw, devicePixelRatio || 1, null);
+  cv.style.width = 3 * tw + "px";
+  const fake = res.grid[1][1] && Fictional.get(res.grid[1][1]);
+  box.replaceChildren(cv, h("figcaption", null, fake ? `The gap in the middle: ${fake.kind}.` : "Example: the gap in the middle."));
+}
 function init() {
+  loadSettings();
   const sets = $("#sets"), colours = $("#colours");
   const catCount = new Map(), colCount = new Map();
   sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "check" },
     h("input", { type: "checkbox", value: k, checked: choice.categories.includes(k) }),
     label, catCount.set(k, h("span", { class: "muted" })).get(k))));
   colours.replaceChildren(...COLOURS.map(k => h("button", { type: "button", class: "colour", "data-colour": k,
-    "aria-pressed": "true", title: `Flags mostly ${k === "lightblue" ? "light blue" : k}` },
-    h("i", { style: `background: rgb(${PAL[k].join(",")})` }), colCount.set(k, h("span")).get(k))));
+    "aria-pressed": "true", title: `Flags mostly ${COLOUR_TEXT(k)}` },
+    h("i", { style: `background: rgb(${PAL[k].join(",")})` }), h("b", null, COLOUR_TEXT(k)), colCount.set(k, h("span", { class: "muted" })).get(k))));
   // the counts: each category with the colours chosen, each colour with the categories chosen
   const showCounts = () => {
     $("#sets-all").textContent = choice.categories.length === CATEGORIES.length ? "back to countries and territories" : "all categories";
     $("#sets-count").textContent = `${setCodes().length} flags`;
+    const cats = CATEGORIES.filter(([k]) => choice.categories.includes(k)).map(([, l]) => l);
+    const someColours = choice.colours.length < COLOURS.length ? `, mostly ${choice.colours.map(COLOUR_TEXT).join(" or ")}` : "";
+    $("#flags-summary").textContent = `${cats.length > 2 ? `${cats.length} categories` : cats.join(" + ")}${someColours} · ${setCodes().length} flags ▾`;
     for (const [k] of CATEGORIES) catCount.get(k).textContent = flagsOf([k], choice.colours).length;
     for (const k of COLOURS) {
       const on = choice.colours.includes(k);
       const n = flagsOf(choice.categories, [k]).length;
       colCount.get(k).textContent = n;
-      colours.querySelector(`[data-colour=${k}]`).classList.toggle("none", !n);   // no flag of the categories
-      colours.querySelector(`[data-colour=${k}]`).setAttribute("aria-pressed", on);
+      const b = colours.querySelector(`[data-colour=${k}]`);
+      b.classList.toggle("none", !n);   // no flag of the categories: hidden
+      b.setAttribute("aria-pressed", on);
+      b.setAttribute("aria-label", `${COLOUR_TEXT(k)}: ${n} flag${n === 1 ? "" : "s"}${on ? ", chosen" : ""}`);
     }
   };
-  const changed = () => { applyChoice(); showCounts(); sets.dispatchEvent(new Event("megaflag:set")); };
+  const changed = () => { applyChoice(); showCounts(); saveSettings(); sets.dispatchEvent(new Event("megaflag:set")); };
   sets.addEventListener("change", e => {
     const list = [...sets.querySelectorAll("input:checked")].map(b => b.value);
     if (!list.length) { e.target.checked = true; return; }     // at least one category
@@ -1193,11 +1627,13 @@ function init() {
   });
   $("#colours-all").addEventListener("click", () => { choice.colours = [...COLOURS]; changed(); });
   $("#whole").addEventListener("change", e => { choice.whole = e.target.checked; changed(); });
+  applyChoice();
+  syncInputs();
   showCounts();
   fillStarts();
   const bind = (id, key, conv = v => v, after) => {
     const e = $(id);
-    const read = () => { opt[key] = conv(e.type === "checkbox" ? e.checked : e.value); if (after) after(); };
+    const read = () => { opt[key] = conv(e.type === "checkbox" ? e.checked : e.value); saveSettings(); if (after) after(); };
     e.addEventListener("change", read);
   };
   $("#sets").addEventListener("megaflag:set", () => {
@@ -1214,6 +1650,7 @@ function init() {
     else if ($("#f-fit").value || $("#f-sort").value === "matches") renderGrid();   // matches depend on it
   });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
+  $("#threshold").addEventListener("change", () => drawFillPreview());
   showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
@@ -1222,20 +1659,56 @@ function init() {
     if (selected) selectFlag(selected);
   });
   bind("#marks", "marks", Boolean, () => { if (show.grid && !intro.on && !(run && run.pool)) { drawStage(show.grid, show.filled); describe(); } });
-  bind("#simplicity", "simplicity", Number, () => { if (show.filled) { show.filled = null; fillGaps(); } });
-  bind("#cantons", "cantons", Boolean, () => { if (show.filled) { show.filled = null; fillGaps(); } });
+  bind("#simplicity", "simplicity", Number, () => { drawFillPreview(); if (show.filled) { show.filled = null; fillGaps({ again: true }); } });
+  bind("#cantons", "cantons", Boolean, () => { drawFillPreview(); if (show.filled) { show.filled = null; fillGaps({ again: true }); } });
   $("#go").addEventListener("click", () => make());
+  $("#go2").addEventListener("click", () => { $(".maker").scrollIntoView({ behavior: "smooth", block: "start" }); make(); });
+  $("#more").addEventListener("click", () => make({ keep: true }));
+  $("#undo").addEventListener("click", undoStep);
+  $("#link").addEventListener("click", copyLink);
+  $("#flags-summary").addEventListener("click", () => {
+    $("#settings").open = true;
+    $("#flags-field").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("#settings").addEventListener("toggle", () => drawFillPreview());
+  $("#status").addEventListener("click", e => {
+    if (!e.target.closest("[data-act=marks]")) return;
+    opt.marks = !opt.marks; $("#marks").checked = opt.marks; saveSettings();
+    if (show.grid && !(run && run.pool)) { drawStage(show.grid, show.filled); describe(); }
+  });
+  $("#reset-settings").addEventListener("click", () => {
+    try { localStorage.removeItem(STORE); } catch (e) { /* nothing kept */ }
+    Object.assign(opt, OPT_DEFAULTS, { set: opt.set });
+    Object.assign(choice, { categories: [...CHOICE_DEFAULTS.categories], colours: [...COLOURS], whole: false });
+    syncInputs(); changed(); showThresholdPreview(); drawFillPreview();
+    toast("Every setting is back to its default.");
+  });
   $("#stop").addEventListener("click", () => run && run.pool && run.pool.stop());
-  $("#watch-on").addEventListener("change", e => { opt.watch = e.target.value !== "off"; opt.slow = opt.watch ? +e.target.value : 0; });
+  $("#watch-on").addEventListener("change", e => { opt.watch = e.target.value !== "off"; opt.slow = opt.watch ? +e.target.value : 0; saveSettings(); });
   $("#fill").addEventListener("click", fillGaps);
   $("#clear").addEventListener("click", clearGrid);
-  $("#unpin").addEventListener("click", () => { show.hand = new Set(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape") closePicker(); });
+  $("#unpin").addEventListener("click", () => { pushUndo("Every flag unpinned"); show.hand = new Set(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe(); updateHash(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closePicker();
+    const typing = e.target.closest && e.target.closest("input, select, textarea");
+    if (typing || !(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) { e.preventDefault(); undoStep(); }
+    else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redoStep(); }
+  });
   document.addEventListener("mousedown", e => {
     const p = $("#picker");
     if (!p.hidden && !p.contains(e.target) && !(show.cv && show.cv.contains(e.target))) closePicker();
   });
-  $("#png").addEventListener("click", downloadPng);
+  $("#png").addEventListener("click", () => downloadPng(false));
+  $("#png-names").addEventListener("click", () => downloadPng(true));
+  if (canShareFiles) $("#png span").textContent = "Share Mega-Flag";
+  $("#f-more").addEventListener("click", () => {
+    const box = $("#more-filters");
+    box.hidden = !box.hidden;
+    $("#f-more").setAttribute("aria-expanded", String(!box.hidden));
+    renderGrid();
+  });
   $("#tie-prev").addEventListener("click", () => { run.tie = (run.tie - 1 + run.ties.length) % run.ties.length; showTie(); });
   $("#tie-next").addEventListener("click", () => { run.tie = (run.tie + 1) % run.ties.length; showTie(); });
   $("#filter").addEventListener("input", renderGrid);
@@ -1258,14 +1731,23 @@ function init() {
   fillExploreFilters();
   let lastW = innerWidth;
   addEventListener("resize", () => {
+    placeDetail();
     if (intro.on || Math.abs(innerWidth - lastW) < 40 || !show.grid) return;
     lastW = innerWidth; drawStage(show.grid, show.filled);
   });
+  // more filters open from the start when one of them is in use
+  if ($("#f-shape").value || $("#f-fit").value) $("#more-filters").hidden = false;
   renderGrid();
   window.MegaFlagPage = { core, DB, opt, h, $, esc, canvas, name, flagImg, srcOf, fileOf, setCodes, scoreOf,
     adjacency, scoreTableOf, loadProfiles, profileOf, stripCanvas, pairView, showTip, hideTip, getRun: () => run };
-  startIntro();         // the flags slide by until a mega flag is made
   setStatus("");
+  if (opt.rotate) loadRot().catch(() => { opt.rotate = false; $("#rotate").checked = false; });
+  // a link to a mega flag opens it; otherwise the flags slide by until a mega flag is made
+  readHash().then(found => {
+    if (found) { syncInputs(); showCounts(); fillStarts(); fillExploreFilters(); renderGrid(); showThresholdPreview(); }
+    else startIntro();
+  }).catch(e => { console.error(e); startIntro(); });
+  addEventListener("hashchange", () => readHash().then(found => { if (found) { syncInputs(); showCounts(); renderGrid(); showThresholdPreview(); } }));
 }
 function fillStarts() {
   const sel = $("#start"), keep = opt.start;

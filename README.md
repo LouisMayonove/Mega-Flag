@@ -24,8 +24,10 @@ The page's own *How it works* section walks through each step with examples and 
 - Keep only the flags mostly in the colours you pick (red, blue, white…)
 - Any grid size, or no size limit
 - Click a cell to place, replace, remove or pin a flag; the next search keeps pinned flags
-- Browse up to 100 different layouts, fill the gaps and download the result as a PNG
-- *Explore the flags*: the best neighbours of any flag on each side, and the two sides' colours compared
+- Browse up to 100 different layouts, keep searching for a bigger one, fill the gaps and download the result as a PNG (with a key of the flags' names if you like)
+- Every change can be undone (Ctrl+Z); the address holds the mega flag, so a link opens it again, and the settings are kept between visits
+- Use the grid from the keyboard: arrow keys, Enter to change a flag, P to pin, Delete to remove
+- *Explore the flags*: the best neighbours of any flag on each side, the two sides' colours compared, and a mega flag made around a flag or a pair
 - Watch the search at work, at full speed or step by step
 
 ## Run locally
