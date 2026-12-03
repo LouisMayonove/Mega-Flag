@@ -1,7 +1,7 @@
 /* Mega Flag core
- *   colour simplification + edge extraction   (classify, extractFlag)
- *   edge matching                              (edgesMatch, buildAdjacency)
+ *   side scores                                (sideScore, scoreTable, scoreAdjacency)
  *   the search (dfs / bfs / bnb)               (MegaFlagSearch)
+ *   comparing layouts                          (layoutParts, partsSimilarity)
  *
  * Everything lives inside one function so that it can be turned into a Web
  * Worker from its own source text (MegaFlagCore.toString()), which also works
@@ -15,175 +15,6 @@ function MegaFlagCore() {
   const DIRS = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };  // (dx, dy)
   const OFFSETS = SIDES.map(s => [DIRS[s][1], DIRS[s][0]]);   // (dy, dx)
 
-  const NAMES = ["red", "orange", "yellow", "green", "blue", "white", "black",
-                 "lightblue", "maroon", "pink", "purple"];
-  const NONE = "none";
-  const NONE_IDX = NAMES.length;
-  const ALL_NAMES = NAMES.concat([NONE]);
-  const STRICTNESS = {
-    loose:  { lightblue: "blue", maroon: "red", pink: "red", purple: "red" },
-    medium: { pink: "red", purple: "red" },
-    strict: {},
-  };
-  const LEVELS = Object.keys(STRICTNESS);
-
-  // Every tunable number of colour simplification, edge reading and matching.
-  const DEFAULT_PARAMS = {
-    hueOrange: 15, hueYellow: 42, hueGreen: 72, hueBlue: 180, huePurple: 265, hueRed: 330,
-    lightblueLum: 0.45,   // blue brighter than this luminance -> light blue
-    maroonV: 0.635,       // red darker than this value -> maroon
-    pinkV: 0.75,          // red at least this bright ...
-    pinkS: 0.6,           // ... and less saturated than this -> pink
-    greyS: 0.22,          // saturation below this -> grey (white or black)
-    whiteV: 0.55,         // grey at least this bright -> white
-    blackV: 0.22,         // anything darker than this -> black
-    edgeSamples: 120,     // samples along each edge
-    edgeInset: 0.03,      // sample this far inside the border
-    shapedInset: 0.01,    // inset for non-rectangular flags
-    minRun: 0.035,        // runs shorter than this are noise
-    minPartial: 1 / 3,    // a partly transparent edge must be solid on this much
-    gridH: 24, gridW: 36,
-    tolerance: 0.05,      // how far colour boundaries of two matching edges may be apart
-    cornerWedges: 1,      // drop runs that are wedges converging on a corner
-  };
-
-  function fold(name, level) {
-    return STRICTNESS[level][name] || name;
-  }
-
-  function foldLut(level) {
-    const lut = new Int8Array(NAMES.length + 1);
-    NAMES.forEach((n, i) => { lut[i] = NAMES.indexOf(fold(n, level)); });
-    lut[NONE_IDX] = NONE_IDX;
-    return lut;
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Colour simplification (one pixel at a time)                       */
-  /* ---------------------------------------------------------------- */
-  const I = Object.fromEntries(NAMES.map((n, i) => [n, i]));
-
-  // float32 arithmetic (Math.fround) like the numpy original, so that colours
-  // sitting exactly on a threshold land on the same side
-  const f = Math.fround;
-  const E6 = f(1e-6);
-  function hsv(r8, g8, b8) {
-    const r = f(r8 / 255), g = f(g8 / 255), b = f(b8 / 255);
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    const delta = f(mx - mn);
-    const s = mx > 0 ? f(delta / Math.max(mx, E6)) : 0;
-    const d = Math.max(delta, E6);
-    let h = 0;                                   // later cases win, as in numpy.where
-    if (mx === r) { const q = f(f(g - b) / d); h = f(q - 6 * Math.floor(q / 6)); }
-    if (mx === g) h = f(f(f(b - r) / d) + 2);
-    if (mx === b) h = f(f(f(r - g) / d) + 4);
-    const lum = f(f(f(f(0.2126) * r) + f(f(0.7152) * g)) + f(f(0.0722) * b));
-    return { h: f(h * 60), s, v: mx, lum };
-  }
-
-  function classifyHSV(h, s, v, lum, P) {
-    let idx = I.red;
-    if (h >= f(P.hueOrange) && h < f(P.hueYellow)) idx = I.orange;
-    if (h >= f(P.hueYellow) && h < f(P.hueGreen)) idx = I.yellow;
-    if (h >= f(P.hueGreen) && h < f(P.hueBlue)) idx = I.green;
-    if (h >= f(P.hueBlue) && h < f(P.huePurple)) idx = I.blue;
-    if (h >= f(P.huePurple) && h < f(P.hueRed)) idx = I.purple;
-    if (idx === I.blue && lum > f(P.lightblueLum)) idx = I.lightblue;
-    if (idx === I.red && v < f(P.maroonV)) idx = I.maroon;
-    if (idx === I.red && v >= f(P.pinkV) && s < f(P.pinkS)) idx = I.pink;
-    if (s < f(P.greyS)) idx = v >= f(P.whiteV) ? I.white : I.black;
-    if (v < f(P.blackV)) idx = I.black;
-    return idx;
-  }
-
-  function classify(r, g, b, P) {
-    const c = hsv(r, g, b);
-    return classifyHSV(c.h, c.s, c.v, c.lum, P);
-  }
-
-  /** RGBA pixel array -> Int8Array of palette indices (NONE_IDX if transparent). */
-  function classifyPixels(data, P) {
-    const n = data.length >> 2;
-    const out = new Int8Array(n);
-    const cache = new Map();                     // flags have few distinct colours
-    for (let p = 0, k = 0; p < n; p++, k += 4) {
-      if (data[k + 3] < 128) { out[p] = NONE_IDX; continue; }
-      const key = (data[k] << 16) | (data[k + 1] << 8) | data[k + 2];
-      let c = cache.get(key);
-      if (c === undefined) { c = classify(data[k], data[k + 1], data[k + 2], P); cache.set(key, c); }
-      out[p] = c;
-    }
-    return out;
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Edge extraction (runs, partial edges, whole flags)                */
-  /* ---------------------------------------------------------------- */
-  function toRuns(samples, minRun) {
-    const n = samples.length;
-    let runs = [];
-    for (const s of samples) {
-      if (runs.length && runs[runs.length - 1][0] === s) runs[runs.length - 1][1] += 1;
-      else runs.push([s, 1]);
-    }
-    const mergeSame = () => {
-      const out = [];
-      for (const run of runs) {
-        if (out.length && out[out.length - 1][0] === run[0]) out[out.length - 1][1] += run[1];
-        else out.push(run);
-      }
-      return out;
-    };
-    const minLen = minRun * n;
-    while (runs.length > 1) {
-      let i = 0;
-      for (let k = 1; k < runs.length; k++) if (runs[k][1] < runs[i][1]) i = k;
-      if (runs[i][1] >= minLen) break;
-      let j;
-      if (i === 0) j = 1;
-      else if (i === runs.length - 1) j = i - 1;
-      else j = runs[i - 1][1] >= runs[i + 1][1] ? i - 1 : i + 1;
-      runs[j][1] += runs[i][1];
-      runs.splice(i, 1);
-      runs = mergeSame();
-    }
-    const out = [];
-    let pos = 0;
-    for (const [idx, len] of runs) {
-      out.push([ALL_NAMES[idx], Math.round(pos / n * 1000) / 1000, Math.round((pos + len) / n * 1000) / 1000]);
-      pos += len;
-    }
-    return out;
-  }
-
-  function finishEdge(runs, minPartial) {
-    const colours = runs.map(r => r[0]);
-    const k = colours.indexOf(NONE);
-    if (k < 0) return runs;
-    if (colours[0] === NONE || k !== colours.length - 1) return null;
-    if (runs[runs.length - 1][1] < minPartial) return null;
-    return runs.slice(0, -1);
-  }
-
-  /** Where the edge samples are taken, in canvas pixels: {side: [[x, y], ...]}. */
-  function edgeSamplePoints(w, h, shaped, P) {
-    const N = P.edgeSamples;
-    const inset = shaped ? P.shapedInset : P.edgeInset;
-    const ix = Math.trunc(inset * w), iy = Math.trunc(inset * h);
-    const pts = { top: [], bottom: [], left: [], right: [] };
-    for (let k = 0; k < N; k++) {
-      const t = (k + 0.5) / N;
-      const x = Math.min(Math.max(Math.trunc(t * w), 0), w - 1);
-      const y = Math.min(Math.max(Math.trunc(t * h), 0), h - 1);
-      pts.top.push([x, iy]);
-      pts.bottom.push([x, h - 1 - iy]);
-      pts.left.push([ix, y]);
-      pts.right.push([w - 1 - ix, y]);
-    }
-    return pts;
-  }
-
-  /** cls: classified pixels of the fitted w x h canvas (see classifyPixels). */
   const PLAIN_SHARE = 0.95;
   /**
    * Drop corner wedges, or read a side as plain. `deep` are an edge's runs read at the usual inset, `shallow` the same
@@ -226,70 +57,6 @@ function MegaFlagCore() {
     return merged;
   }
 
-  function extractFlag(cls, w, h, shaped, P) {
-    const pts = edgeSamplePoints(w, h, shaped, P);
-    // the same edges at half the inset, to recognise corner wedges
-    const wedges = P.cornerWedges && !shaped;
-    const pts2 = wedges ? edgeSamplePoints(w, h, shaped, { ...P, edgeInset: P.edgeInset / 2 }) : null;
-    const edges = {};
-    for (const level of LEVELS) {
-      const lut = foldLut(level);
-      edges[level] = {};
-      for (const side of ["top", "bottom", "left", "right"]) {
-        const samples = pts[side].map(([x, y]) => lut[cls[y * w + x]]);
-        edges[level][side] = finishEdge(toRuns(samples, P.minRun), P.minPartial);
-        if (wedges) {
-          // raw runs: the minimum-length cleanup would hide a vanishing wedge in its neighbour
-          const shallow = toRuns(pts2[side].map(([x, y]) => lut[cls[y * w + x]]), 0);
-          edges[level][side] = dropCornerWedges(edges[level][side], shallow);
-        }
-      }
-    }
-    const counts = new Float64Array(NAMES.length);
-    let opaque = 0;
-    for (let p = 0; p < cls.length; p++) if (cls[p] !== NONE_IDX) { counts[cls[p]]++; opaque++; }
-    const colors = {};
-    NAMES.forEach((n, i) => {
-      const c = counts[i] / Math.max(opaque, 1);
-      if (c >= 0.005) colors[n] = Math.round(c * 1000) / 1000;
-    });
-    const LETTER = "ROYGBWKLMPV.";
-    const grid = [];
-    for (let gy = 0; gy < P.gridH; gy++) {
-      const y = Math.min(Math.trunc((gy + 0.5) / P.gridH * h), h - 1);
-      let row = "";
-      for (let gx = 0; gx < P.gridW; gx++) {
-        const x = Math.min(Math.trunc((gx + 0.5) / P.gridW * w), w - 1);
-        row += LETTER[cls[y * w + x]];
-      }
-      grid.push(row);
-    }
-    return { colors, edges, grid };
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Edge matching                                                     */
-  /* ---------------------------------------------------------------- */
-  function crop(runs, end, tol) {
-    const out = runs.filter(([, s]) => s < end - 1e-9).map(([c, s, e]) => [c, s, Math.min(e, end)]);
-    if (out.length > 1 && out[out.length - 1][2] - out[out.length - 1][1] < tol) {
-      out.pop();
-      out[out.length - 1][2] = end;
-    }
-    return out;
-  }
-
-  function edgesMatch(a, b, tol) {
-    if (a == null || b == null) return false;
-    const end = Math.min(a[a.length - 1][2], b[b.length - 1][2]);
-    if (end < 1.0) { a = crop(a, end, tol); b = crop(b, end, tol); }
-    if (a.length !== b.length) return false;
-    for (let k = 0; k < a.length; k++) {
-      if (a[k][0] !== b[k][0] || Math.abs(a[k][2] - b[k][2]) > tol) return false;
-    }
-    return true;
-  }
-
   /* ---------------------------------------------------------------- */
   /* Bitsets (Uint32Array)                                             */
   /* ---------------------------------------------------------------- */
@@ -320,7 +87,6 @@ function MegaFlagCore() {
     for (let w = 0; w < a.length; w++) out[w] = a[w] & b[w];
     return out;
   }
-  function bsHas(a, i) { return (a[i >> 5] >>> (i & 31)) & 1; }
   function bsWith(a, i) { const o = a.slice(); o[i >> 5] |= 1 << (i & 31); return o; }
 
   /* ---------------------------------------------------------------- */
@@ -1318,16 +1084,6 @@ function MegaFlagCore() {
     return [...groups.values()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   }
 
-  function restrict(adj, members) {
-    const out = {};
-    for (const c of Object.keys(adj)) {
-      if (!members.has(c)) continue;
-      out[c] = {};
-      for (const s of SIDES) out[c][s] = adj[c][s].filter(o => members.has(o));
-    }
-    return out;
-  }
-
   /** Result placements -> grid of rows (null = gap). */
   function toGrid(res) {
     const grid = Array.from({ length: res.rows }, () => Array(res.cols).fill(null));
@@ -1336,9 +1092,7 @@ function MegaFlagCore() {
   }
 
   return {
-    SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
-    fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, profileFromRGB, reverseProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, crop, edgesMatch, restrict, toGrid,
+    SIDES, OPPOSITE, DEFAULT_CONFIG, dropCornerWedges, SCORE, decodeProfile, profileFromRGB, reverseProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, toGrid,
     MegaFlagSearch, cellKey,
   };
 }
