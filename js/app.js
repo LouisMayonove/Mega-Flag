@@ -124,7 +124,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03l";
+    sc.src = "data/scores_rot.js?v=2026-12-03m";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -1460,7 +1460,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03l";
+    sc.src = "data/profiles.js?v=2026-12-03m";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
