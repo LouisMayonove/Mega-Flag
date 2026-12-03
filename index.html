@@ -6,7 +6,7 @@
 <title>Mega Flag</title>
 <meta name="description" content="Tile the world's flags on a grid so that every pair of touching flags has matching edges. How big can it get?">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'%3E%3Crect width='10' height='10' fill='%23c8102e'/%3E%3Crect x='10' width='10' height='10' fill='%23fff'/%3E%3Crect x='20' width='10' height='10' fill='%230038a8'/%3E%3Crect y='10' width='10' height='10' fill='%23c8102e'/%3E%3Crect x='10' y='10' width='10' height='10' fill='%23fff'/%3E%3Crect x='20' y='10' width='10' height='10' fill='%230038a8'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=2026-12-03o">
+<link rel="stylesheet" href="css/style.css?v=2026-12-03q">
 </head>
 <body>
 
@@ -48,69 +48,68 @@
 
   <canvas id="watch" class="watch" hidden></canvas>
 
-  <form class="quick" id="quick" onsubmit="return false" aria-label="Main settings">
-    <label id="size-field">Size <span class="size"><input type="number" id="rows" min="1" max="30" value="5" aria-label="rows"> × <input type="number" id="cols" min="1" max="30" value="5" aria-label="columns"></span></label>
-    <label class="check"><input type="checkbox" id="nolimit"> No size limit</label>
-    <label class="check"><input type="checkbox" id="rotate"> Flags may be upside down</label>
-    <label class="threshold-field">Match threshold <b id="threshold-value"></b>
-      <span class="range"><span>loose</span><input type="range" id="threshold" min="50" max="99" step="1" value="70"><span>strict</span></span></label>
-    <button class="link flags-summary" type="button" id="flags-summary"></button>
-  </form>
-
-  <button class="btn primary big" id="go" type="button">Make a mega flag</button>
+  <button class="btn primary big" id="go" type="button"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M9 5v14M15 5v14M3 12h18"/></svg><span id="go-label">Make a mega flag</span></button>
   <button class="btn big stop" id="stop" type="button" hidden>Stop</button>
   <div class="progress" id="progress" hidden><div></div></div>
+
+  <form class="essentials" id="essentials" onsubmit="return false" aria-label="Size and flags">
+    <div class="ess-size" id="size-box">
+      <span class="ess-title">Size</span>
+      <span class="size" id="size-field"><input type="number" id="rows" min="1" max="30" value="5" aria-label="rows"> <span aria-hidden="true">×</span> <input type="number" id="cols" min="1" max="30" value="5" aria-label="columns"></span>
+      <span class="muted small">rows × columns</span>
+      <label class="check"><input type="checkbox" id="nolimit"> No size limit</label>
+    </div>
+    <div class="ess-flags">
+      <div class="ess-head"><span class="ess-title">Flags</span> <span class="muted" id="sets-count"></span> <button class="link" type="button" id="sets-all">all categories</button></div>
+      <div class="set-list" id="sets"></div>
+    </div>
+  </form>
 
   <details class="settings-box" id="settings">
     <summary>More settings</summary>
     <form class="settings" id="controls" onsubmit="return false">
-      <fieldset class="flags-field" id="flags-field">
-        <legend>Flags <span class="muted" id="sets-count"></span> <button class="link" type="button" id="sets-all">all categories</button></legend>
-        <div class="set-list" id="sets"></div>
+      <fieldset>
+        <legend>Colours and shapes</legend>
         <div class="colours-head">Mostly in <button class="link" type="button" id="colours-all">every colour</button></div>
         <div class="colour-list" id="colours"></div>
-        <label class="check whole"><input type="checkbox" id="whole"> <span title="Leave out flags that are not rectangles: Nepal, swallowtails, pennants…">Only rectangular flags</span></label>
+        <label class="check"><input type="checkbox" id="whole"> <span title="Leave out flags that are not rectangles: Nepal, swallowtails, pennants…">Only rectangular flags</span></label>
+        <label class="check"><input type="checkbox" id="rotate"> Flags may be upside down</label>
       </fieldset>
       <fieldset>
         <legend>Matching</legend>
-        <p class="small muted">The threshold (set above): two flags may touch where their sides score this much.</p>
+        <label class="threshold-field">Match threshold <b id="threshold-value"></b>
+          <span class="range"><span>loose</span><input type="range" id="threshold" min="50" max="99" step="1" value="70"><span>strict</span></span></label>
         <div id="threshold-preview"></div>
         <label class="check"><input type="checkbox" id="marks"> Mark weak joins and filled gaps</label>
       </fieldset>
-      <details class="advanced wide">
-        <summary>Advanced</summary>
-        <div class="advanced-grid">
-          <fieldset>
-            <legend>Search</legend>
-            <label>Search for
-              <select id="time">
-                <option value="5">5 seconds</option>
-                <option value="15" selected>15 seconds</option>
-                <option value="60">1 minute</option>
-                <option value="300">5 minutes</option>
-              </select></label>
-            <label>Start from
-              <select id="start"><option value="">every flag (best)</option></select></label>
-            <label>Watch the search
-              <select id="watch-on">
-                <option value="off">off</option>
-                <option value="0">full speed</option>
-                <option value="30">slowed down</option>
-                <option value="300">step by step</option>
-              </select></label>
-          </fieldset>
-          <fieldset>
-            <legend>Filling the gaps</legend>
-            <label>Made-up flags
-              <span class="range"><span>accurate</span><input type="range" id="simplicity" min="0" max="1" step="0.05" value="0.3"><span>simple</span></span></label>
-            <figure class="fill-preview" id="fill-preview"></figure>
-            <label class="check"><input type="checkbox" id="cantons" checked> Allow a Union Jack canton</label>
-          </fieldset>
-        </div>
-      </details>
+      <fieldset>
+        <legend>Search</legend>
+        <label>Search for
+          <select id="time">
+            <option value="5">5 seconds</option>
+            <option value="15" selected>15 seconds</option>
+            <option value="60">1 minute</option>
+            <option value="300">5 minutes</option>
+          </select></label>
+        <label>Start from
+          <select id="start"><option value="">every flag (best)</option></select></label>
+        <label>Watch the search
+          <select id="watch-on">
+            <option value="off">off</option>
+            <option value="0">full speed</option>
+            <option value="30">slowed down</option>
+            <option value="300">step by step</option>
+          </select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Filling the gaps</legend>
+        <label>Made-up flags
+          <span class="range"><span>accurate</span><input type="range" id="simplicity" min="0" max="1" step="0.05" value="0.3"><span>simple</span></span></label>
+        <figure class="fill-preview" id="fill-preview"></figure>
+        <label class="check"><input type="checkbox" id="cantons" checked> Allow a Union Jack canton</label>
+      </fieldset>
       <button class="link" type="button" id="reset-settings">Reset every setting</button>
     </form>
-    <button class="btn primary settings-go" id="go2" type="button">Make a mega flag</button>
   </details>
 
 </section>
@@ -196,13 +195,13 @@
 
 <div id="tooltip" role="tooltip"></div>
 
-<script src="data/db.js?v=2026-12-03o"></script>
-<script src="data/shallow.js?v=2026-12-03o"></script>
-<script src="data/scores.js?v=2026-12-03o"></script>
+<script src="data/db.js?v=2026-12-03q"></script>
+<script src="data/shallow.js?v=2026-12-03q"></script>
+<script src="data/scores.js?v=2026-12-03q"></script>
 <!-- ?v=: change it when the scripts change, so that browsers do not mix new and cached files -->
-<script src="js/core.js?v=2026-12-03o"></script>
-<script src="js/fictional.js?v=2026-12-03o"></script>
-<script src="js/app.js?v=2026-12-03o"></script>
-<script src="js/how.js?v=2026-12-03o"></script>
+<script src="js/core.js?v=2026-12-03q"></script>
+<script src="js/fictional.js?v=2026-12-03q"></script>
+<script src="js/app.js?v=2026-12-03q"></script>
+<script src="js/how.js?v=2026-12-03q"></script>
 </body>
 </html>

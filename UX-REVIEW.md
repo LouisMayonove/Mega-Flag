@@ -48,7 +48,7 @@ Tick items off as they are done. Priority: **P1** fix soon, **P2** clear improve
 - **Change:** put the settings most people change in one short row *above* the button: size (rows × columns, or no limit), categories (a summary such as "Countries + Territories · 247 flags" that opens the full list), upside down, and the threshold slider. Everything else goes under **Advanced**.
 - **Alternative:** repeat the button at the bottom of the open panel.
 
-- **Done:** size, no limit, upside down, the threshold slider and a categories summary ("Countries + Territories · 247 flags ▾", opens the list) sit above the button. The rest is under **More settings**, with a second Make button that sticks to the bottom of the screen while the panel is open.
+- **Changed after feedback (2026-12-03):** one Make button right under the grid, then the two most important settings always in view (size and the flag categories, as pills), then everything else in one **More settings** fold (colours and shapes, matching, search, filling the gaps). The second, sticky Make button was removed.
 ### [x] P2: weak joins counted but not shown
 - The result line says "· 1 below 70%" but nothing on the grid shows *which* join it is, unless "Mark weak joins and filled gaps" is turned on in Settings.
 - **Change:** make "1 below 70%" a button that highlights those joins (outline, or a pulse). Consider turning the marks on by default while the cursor is over the grid.
@@ -92,7 +92,7 @@ Tick items off as they are done. Priority: **P1** fix soon, **P2** clear improve
 - "Mega flag" and "Search" are tall boxes that are mostly empty (they stretch to the height of "Flags"). "Filling the gaps" sits alone in its row. "Matching" (the most important setting) is last and full width.
 - **Change:** order by importance: Flags · Matching · Mega flag in the first row, then Advanced (Search + Filling the gaps) closed by default. Use `align-items: start` so boxes keep their own height.
 
-- **Done:** Flags (two columns wide) · Matching (threshold preview, marks), then an **Advanced** fold with Search and Filling the gaps.
+- **Done:** four even boxes in More settings: Colours and shapes · Matching · Search · Filling the gaps.
 ### [x] P2: colour filters have no names
 - "Mostly in" shows bare dots with counts (85, 5, 17…). The faded purple shows **0**.
 - **Change:** show the name beside the dot, or at least in a `title` and `aria-label` ("Red · 85 flags"). Hide colours with 0 flags in the chosen categories (or disable them, with a tooltip saying why).
@@ -169,7 +169,7 @@ Checked by loading the live site in a 390 × 780 frame on desktop Chrome, with a
 - The desktop problem ("settings below the button") is much worse on a phone: after changing the size or the threshold, you scroll back up 2–3 screens to press **Make a mega flag**.
 - **Change:** a sticky **Make a mega flag** bar at the bottom of the screen while Settings are open, or the short-settings row from the maker section above.
 
-- **Done:** the sticky Make button inside the open panel, and the main settings above the first button.
+- **Done:** size and categories sit right under the button, so changing them needs no scrolling back. (The sticky second button was removed at your request.)
 ### [x] P2: the picker covers the cell you're editing
 - The picker takes most of the screen and hides the cell and its neighbours, so you choose a flag without seeing where it goes.
 - **Change:** on narrow screens, open it as a bottom sheet (fixed to the bottom, about 55% of the height), scroll the grid so the cell stays visible above it, and outline the cell.

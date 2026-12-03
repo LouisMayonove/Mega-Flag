@@ -527,7 +527,7 @@ function pinned() {
 /** the big button says what it will do */
 function updateGo() {
   const n = pinned().length;
-  $("#go").textContent = $("#go2").textContent = n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
+  $("#go-label").textContent = n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
   $("#unpin").hidden = !show.hand.size;
   // another search on top of this one, while a bigger mega flag may exist
   $("#more").hidden = !(run && run.ties && run.ties.length && !run.edited && !run.complete && !run.pool && run.score < show.base.length * show.base[0].length);
@@ -585,7 +585,7 @@ async function make({ keep = false, noUndo = false } = {}) {
   const me = run = { cfg, starts, results: new Array(starts.length), ties: [], tie: 0, best: null, done: 0, t0: performance.now(), budget, fixed: fixed ? fixed.length : 0, prev };
   closePicker();
   show.filled = null;
-  $("#go").hidden = $("#go2").hidden = true; $("#stop").hidden = false;
+  $("#go").hidden = true; $("#stop").hidden = false;
   $("#actions").hidden = true;
   $("#progress").hidden = false;
   $("#watch").hidden = !watching;
@@ -612,7 +612,7 @@ async function make({ keep = false, noUndo = false } = {}) {
   clearInterval(tick); clearTimeout(deadline);
   if (run !== me) return;
   me.pool = null;
-  $("#go").hidden = $("#go2").hidden = false; $("#stop").hidden = true;
+  $("#go").hidden = false; $("#stop").hidden = true;
   $("#progress").hidden = true;
   updateGo();
   if (ok === null) return;
@@ -1579,7 +1579,7 @@ function init() {
   loadSettings();
   const sets = $("#sets"), colours = $("#colours");
   const catCount = new Map(), colCount = new Map();
-  sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "check" },
+  sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "set-pill" },
     h("input", { type: "checkbox", value: k, checked: choice.categories.includes(k) }),
     label, catCount.set(k, h("span", { class: "muted" })).get(k))));
   colours.replaceChildren(...COLOURS.map(k => h("button", { type: "button", class: "colour", "data-colour": k,
@@ -1589,9 +1589,6 @@ function init() {
   const showCounts = () => {
     $("#sets-all").textContent = choice.categories.length === CATEGORIES.length ? "back to countries and territories" : "all categories";
     $("#sets-count").textContent = `${setCodes().length} flags`;
-    const cats = CATEGORIES.filter(([k]) => choice.categories.includes(k)).map(([, l]) => l);
-    const someColours = choice.colours.length < COLOURS.length ? `, mostly ${choice.colours.map(COLOUR_TEXT).join(" or ")}` : "";
-    $("#flags-summary").textContent = `${cats.length > 2 ? `${cats.length} categories` : cats.join(" + ")}${someColours} · ${setCodes().length} flags ▾`;
     for (const [k] of CATEGORIES) catCount.get(k).textContent = flagsOf([k], choice.colours).length;
     for (const k of COLOURS) {
       const on = choice.colours.includes(k);
@@ -1662,14 +1659,9 @@ function init() {
   bind("#simplicity", "simplicity", Number, () => { drawFillPreview(); if (show.filled) { show.filled = null; fillGaps({ again: true }); } });
   bind("#cantons", "cantons", Boolean, () => { drawFillPreview(); if (show.filled) { show.filled = null; fillGaps({ again: true }); } });
   $("#go").addEventListener("click", () => make());
-  $("#go2").addEventListener("click", () => { $(".maker").scrollIntoView({ behavior: "smooth", block: "start" }); make(); });
   $("#more").addEventListener("click", () => make({ keep: true }));
   $("#undo").addEventListener("click", undoStep);
   $("#link").addEventListener("click", copyLink);
-  $("#flags-summary").addEventListener("click", () => {
-    $("#settings").open = true;
-    $("#flags-field").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
   $("#settings").addEventListener("toggle", () => drawFillPreview());
   $("#status").addEventListener("click", e => {
     if (!e.target.closest("[data-act=marks]")) return;
