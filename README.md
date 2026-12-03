@@ -19,7 +19,7 @@ The page's own *How it works* section walks through each step with examples and 
 ## Features
 
 - Every flag slides by in colour order until you make a mega flag
-- Choose any mix of flag categories: countries, territories, European regions (France, Germany, Italy, UK nations and counties), US states, organisations, historical, pride, signal and racing, and others. The same flag under different names is used once
+- Choose any mix of flag categories: countries, territories, European regions (France, Germany, Italy, Spain, Switzerland, Austria, the Benelux, Poland, the Nordic countries, Portugal, Czechia, UK nations and counties), US states, states and provinces (Canada, Australia, Brazil, Mexico, Argentina, Japan, Russia), unrecognised states and micronations, organisations, historical, pride, signal and racing, and others. The same flag under different names is used once
 - Keep only the flags mostly in the colours you pick (red, blue, white…)
 - Any grid size, or no size limit
 - Click a cell to place, replace, remove or pin a flag; the next search keeps pinned flags
@@ -51,6 +51,7 @@ data/scores.js              the score of every pair of touching sides
 data/flags/, data/tiles/    flag images, and 3:2 tiles of the flags that are not 3:2
 tools/import_flags.py       adds flags from Wikidata and Wikimedia Commons, with their credits
 tools/same_flags.py         groups flags that are the same under different names
+tools/review_flags.py       marks flags to check by hand: not rectangles, or stretched a lot
 tools/                      scripts that rebuild data/ from the flag images
 ```
 
