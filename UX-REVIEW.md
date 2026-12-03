@@ -42,7 +42,7 @@ Tick items off as they are done. Priority: **P1** fix soon, **P2** clear improve
 - **Change:** put the layout in the URL hash (flag codes per cell, plus pins, size, threshold, categories, rotation) and rebuild it on load. Add a **Copy link** button next to Download.
 - **Change:** save the settings in `localStorage` and restore them on load. Keep "reset" links to go back to the defaults.
 
-- **Done:** the address holds the layout, pins, threshold, categories, colours, "only rectangular" and "upside down" (`#s=5x5&f=…&p=…`), updated after every change. Opening such a link rebuilds the mega flag. **Copy link** button. Settings kept in `localStorage`; **Reset every setting** at the bottom of the panel.
+- **Done:** the address holds the layout, pins, threshold, categories, colours, "only rectangular" and "upside down" (`#s=5x5&f=…&p=…`), updated after every change. Opening such a link rebuilds the mega flag. **Copy link** button. **Reset every setting** at the bottom of the panel. *Later changed:* settings are no longer kept between visits, and the address is no longer updated after every change: the link is made by **Copy link**, and an opened link is cleared from the address so that a reload starts afresh.
 ### [x] P1: Settings sit below the button they control
 - You open Settings, change something, then scroll back up past the settings to press **Make a mega flag**. When open, the panel is taller than the screen.
 - **Change:** put the settings most people change in one short row *above* the button: size (rows × columns, or no limit), categories (a summary such as "Countries + Territories · 247 flags" that opens the full list), upside down, and the threshold slider. Everything else goes under **Advanced**.

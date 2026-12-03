@@ -92,9 +92,9 @@ const opt = {
   rotate: false,        // the search may turn flags upside down
 };
 const OPT_DEFAULTS = { ...opt };
-// the settings kept between visits (localStorage)
-const KEPT = ["rows", "cols", "time", "nolimit", "simplicity", "cantons", "watch", "slow", "threshold", "marks", "rotate"];
-const STORE = "megaflag-settings";
+// Settings are not kept between visits: every visit starts from these. (Earlier versions kept
+// them in localStorage under this key: it is cleared.)
+try { localStorage.removeItem("megaflag-settings"); } catch (e) { /* no storage */ }
 
 /* ------------------------------------------------------------------ flag data */
 /* Edges with the corner wedges dropped (see core.dropCornerWedges): data/shallow.js holds
@@ -124,7 +124,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03r";
+    sc.src = "data/scores_rot.js?v=2026-12-03s";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -187,21 +187,6 @@ const COLOURS = Object.keys(PAL).filter(k => ALL_CODES.some(c => DOMINANT[c] ===
 // emoji: only flags that exist as emoji, and the mega flag also given as emoji text
 const choice = { categories: ["countries", "territories"], colours: [...COLOURS], whole: false, emoji: false };
 const CHOICE_DEFAULTS = { categories: [...choice.categories], colours: [...COLOURS], whole: false, emoji: false };
-function saveSettings() {
-  try {
-    const o = {};
-    for (const k of KEPT) o[k] = opt[k];
-    localStorage.setItem(STORE, JSON.stringify({ opt: o, choice }));
-  } catch (e) { /* private mode: not kept */ }
-}
-/** the settings of the last visit, if any */
-function loadSettings() {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { saved = null; }
-  if (!saved) return;
-  for (const k of KEPT) if (saved.opt && k in saved.opt && typeof saved.opt[k] === typeof OPT_DEFAULTS[k]) opt[k] = saved.opt[k];
-  setChoice(saved.choice || {});
-}
 /** categories, colours and "whole" from saved or shared settings; unknown names are dropped */
 function setChoice(c) {
   const cats = (c.categories || []).filter(k => CATEGORIES.some(([o]) => o === k));
@@ -747,7 +732,6 @@ function showTie() {
   $("#fill").hidden = !show.grid.flat().some(c => !c);
   updateGo();
   describe();
-  updateHash();
 }
 function describe() {
   const me = run, g = show.base, rows = g.length, cols = g[0].length;
@@ -1032,7 +1016,6 @@ async function downloadPng(withNames = false) {
   cv.toBlob(async b => {
     // on a phone: the share sheet, with the link
     if (canShareFiles) {
-      updateHash();
       try { await navigator.share({ files: [new File([b], file, { type: "image/png" })], title: "Mega Flag", text: location.href }); return; }
       catch (e) { if (e && e.name === "AbortError") return; }
     }
@@ -1051,7 +1034,6 @@ function edited() {
   drawStage(show.base, null);
   updateGo();
   describe();
-  updateHash();
 }
 /** put a flag in a cell (null: empty it); a flag placed by hand is pinned */
 function setCell(x, y, c) {
@@ -1067,7 +1049,6 @@ function togglePinAt(x, y) {
   const key = x + "," + y;
   if (show.hand.has(key)) show.hand.delete(key); else show.hand.add(key);
   closePicker(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe();
-  updateHash();
   if (show.kbd) focusCell(x, y);
 }
 
@@ -1093,7 +1074,7 @@ function restore(sn) {
   $("#fill").textContent = show.filled ? "Remove the filling" : "Fill the gaps";
   $("#fill").hidden = !show.base.flat().some(c => !c);
   drawStage(show.filled ? show.filled.result.grid : show.base, show.filled);
-  updateGo(); describe(); updateHash();
+  updateGo(); describe();
 }
 function undoStep() {
   if (run && run.pool || !undo.back.length) return;
@@ -1136,13 +1117,13 @@ function encodeState() {
   if (opt.rotate) q.set("r", "1");
   return q.toString();
 }
-function updateHash() {
-  if (!show.base || (run && run.pool)) return;
-  history.replaceState(null, "", "#" + encodeState());
-}
+/** the link to the mega flag on the page, with its settings (Copy link) */
+const linkToMega = () => location.href.split("#")[0] + "#" + encodeState();
 /** a mega flag from the address, if there is one */
 async function readHash() {
   const q = new URLSearchParams(location.hash.slice(1));
+  // opened once: the address goes back to the plain page, so that a reload starts afresh
+  if (location.hash) history.replaceState(null, "", location.href.split("#")[0]);
   const size = /^(\d+)x(\d+)$/.exec(q.get("s") || ""), cells = (q.get("f") || "").split(".");
   if (!size) return false;
   const rows = Math.min(30, +size[1]), cols = Math.min(30, +size[2]);
@@ -1164,9 +1145,10 @@ async function readHash() {
   return true;
 }
 async function copyLink() {
-  updateHash();
-  try { await navigator.clipboard.writeText(location.href); toast("Link copied: it opens this mega flag."); }
-  catch (e) { toast("Copy the address in the address bar: it opens this mega flag."); }
+  if (!show.base) return;
+  const url = linkToMega();
+  try { await navigator.clipboard.writeText(url); toast("Link copied: it opens this mega flag."); }
+  catch (e) { history.replaceState(null, "", url); toast("Copy the address in the address bar: it opens this mega flag."); }
 }
 /** [[x, y, code], ...] of a grid */
 const placementsOf = g => g.flatMap((row, y) => row.flatMap((c, x) => c && !Fictional.isFake(c) ? [[x, y, c]] : []));
@@ -1609,7 +1591,6 @@ async function drawFillPreview() {
   box.replaceChildren(cv, h("figcaption", null, fake ? `The gap in the middle: ${fake.kind}.` : "Example: the gap in the middle."));
 }
 function init() {
-  loadSettings();
   const sets = $("#sets"), colours = $("#colours");
   const catCount = new Map(), colCount = new Map();
   sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "set-pill" },
@@ -1633,7 +1614,7 @@ function init() {
       b.setAttribute("aria-label", `${COLOUR_TEXT(k)}: ${n} flag${n === 1 ? "" : "s"}${on ? ", chosen" : ""}`);
     }
   };
-  const changed = () => { applyChoice(); showCounts(); saveSettings(); sets.dispatchEvent(new Event("megaflag:set")); };
+  const changed = () => { applyChoice(); showCounts(); sets.dispatchEvent(new Event("megaflag:set")); };
   sets.addEventListener("change", e => {
     const list = [...sets.querySelectorAll("input:checked")].map(b => b.value);
     if (!list.length) { e.target.checked = true; return; }     // at least one category
@@ -1668,7 +1649,7 @@ function init() {
   fillStarts();
   const bind = (id, key, conv = v => v, after) => {
     const e = $(id);
-    const read = () => { opt[key] = conv(e.type === "checkbox" ? e.checked : e.value); saveSettings(); if (after) after(); };
+    const read = () => { opt[key] = conv(e.type === "checkbox" ? e.checked : e.value); if (after) after(); };
     e.addEventListener("change", read);
   };
   $("#sets").addEventListener("megaflag:set", () => {
@@ -1703,21 +1684,20 @@ function init() {
   $("#settings").addEventListener("toggle", () => drawFillPreview());
   $("#status").addEventListener("click", e => {
     if (!e.target.closest("[data-act=marks]")) return;
-    opt.marks = !opt.marks; $("#marks").checked = opt.marks; saveSettings();
+    opt.marks = !opt.marks; $("#marks").checked = opt.marks;
     if (show.grid && !(run && run.pool)) { drawStage(show.grid, show.filled); describe(); }
   });
   $("#reset-settings").addEventListener("click", () => {
-    try { localStorage.removeItem(STORE); } catch (e) { /* nothing kept */ }
     Object.assign(opt, OPT_DEFAULTS, { set: opt.set });
     Object.assign(choice, { categories: [...CHOICE_DEFAULTS.categories], colours: [...COLOURS], whole: false, emoji: false });
     syncInputs(); changed(); showThresholdPreview(); drawFillPreview();
     toast("Every setting is back to its default.");
   });
   $("#stop").addEventListener("click", () => run && run.pool && run.pool.stop());
-  $("#watch-on").addEventListener("change", e => { opt.watch = e.target.value !== "off"; opt.slow = opt.watch ? +e.target.value : 0; saveSettings(); });
+  $("#watch-on").addEventListener("change", e => { opt.watch = e.target.value !== "off"; opt.slow = opt.watch ? +e.target.value : 0; });
   $("#fill").addEventListener("click", fillGaps);
   $("#clear").addEventListener("click", clearGrid);
-  $("#unpin").addEventListener("click", () => { pushUndo("Every flag unpinned"); show.hand = new Set(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe(); updateHash(); });
+  $("#unpin").addEventListener("click", () => { pushUndo("Every flag unpinned"); show.hand = new Set(); drawStage(show.grid, show.filled); updateGo(); if (run.edited) describe(); });
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") closePicker();
     const typing = e.target.closest && e.target.closest("input, select, textarea");
