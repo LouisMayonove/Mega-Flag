@@ -7,6 +7,10 @@
 Groups (each is also a flag set in the app):
   regions     regions of France and Italy, states of Germany (by ISO 3166-2 code),
               historic counties of the United Kingdom (their flags are registered by the Flag Institute)
+  regions2    more European regions: Spain, Switzerland, Austria, Belgium, the Netherlands, Poland,
+              Sweden, Norway, Finland, Portugal, Czechia (set "regions")
+  provinces   states and provinces of Canada, Australia, Brazil, Mexico, Argentina, Japan, Russia
+  unrecognised  states with limited recognition, and micronations
   signals     maritime signal flags (International Code of Signals) and motor racing flags
   orgs        international organisations
   pride       pride flags
@@ -37,6 +41,17 @@ WIDTH = 640
 
 # ------------------------------------------------------------------ what to add
 ISO = {"fr": r"^FR-([A-Z]{3}|20R)$", "de": r"^DE-[A-Z]{2}$", "it": r"^IT-\d\d$"}
+ES_COMMUNITIES = "AN AR AS CB CE CL CM CN CT EX GA IB MC MD ML NC PV RI VC".split()
+ISO_MORE = {"es": rf"^ES-({'|'.join(ES_COMMUNITIES)})$", "ch": r"^CH-[A-Z]{2}$", "at": r"^AT-\d$",
+            "be": r"^BE-[A-Z]{3}$", "nl": r"^NL-(DR|FL|FR|GE|GR|LI|NB|NH|OV|UT|ZE|ZH)$", "pl": r"^PL-\d\d$",
+            "se": r"^SE-[A-Z]{1,2}$", "no": r"^NO-\d\d$", "fi": r"^FI-\d\d$", "pt": r"^PT-\d\d$", "cz": r"^CZ-\d\d$"}
+ISO_WORLD = {"ca": r"^CA-[A-Z]{2}$", "au": r"^AU-[A-Z]{2,3}$", "br": r"^BR-[A-Z]{2}$", "mx": r"^MX-[A-Z]{3}$",
+             "ar": r"^AR-[A-Z]$", "jp": r"^JP-\d\d$", "ru": r"^RU-[A-Z]{2,3}$"}
+COUNTRY_NAME = {"be": "Belgium", "nl": "Netherlands", "es": "Spain", "ar": "Argentina", "fr": "France", "de": "Germany", "it": "Italy"}
+UNRECOGNISED_EXTRA = [("unrec-abkhazia", "Abkhazia", ["Flag of the Republic of Abkhazia.svg", "Flag of Abkhazia.svg"])]
+# states with limited recognition (and unrecognised ones), micronations
+UNRECOGNISED = ["Q10711424", "Q1179466"]   # state with limited recognition, de facto regime
+MICRONATIONS = ["Q188443"]
 # historic counties of England, of the United Kingdom; shires and counties of Scotland
 UK_CLASSES = ["Q1138494", "Q67376938", "Q1350181"]
 # where Wikidata gives several flags: the one to use
@@ -75,7 +90,7 @@ EXCLUDE = {"Q7318"}            # Nazi Germany: its flag is banned in Germany and
 RENAME = {"hist-republic-of-china": "Republic of China (1912–1928)"}
 SKIP = {"hist-eswatini", "hist-kingdom-of-the-netherlands", "hist-cornwall", "hist-brittany", "org-muslim-brotherhood",
         "hist-xiongnu", "hist-goguryeo", "hist-rashidun-caliphate", "hist-kingdom-of-iberia"}
-MIN_LINKS = {"orgs": 40, "historical": 60}     # only items with this many Wikipedia articles
+MIN_LINKS = {"orgs": 40, "historical": 60, "unrecognised": 10, "micronations": 8}     # only items with this many Wikipedia articles
 
 
 # ------------------------------------------------------------------ web
@@ -113,11 +128,13 @@ def slug(s: str) -> str:
 
 
 # ------------------------------------------------------------------ the groups: [(code, name, [files])]
-def regions() -> list:
+def iso_regions(codes: dict) -> list:
+    """the flags of the subdivisions whose ISO 3166-2 code matches, one per code (not dissolved ones)"""
     out = []
-    for cc, pat in ISO.items():
+    for cc, pat in codes.items():
         rows = sparql(f"""SELECT ?iso ?itemLabel ?flag WHERE {{ ?item wdt:P300 ?iso . FILTER(STRSTARTS(?iso, "{cc.upper()}-"))
-          ?item wdt:P41 ?flag . SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }} }}""")
+          ?item wdt:P41 ?flag . FILTER NOT EXISTS {{ ?item wdt:P576 [] }}
+          SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,mul,es,pt,nb". }} }}""")
         by = {}
         for r in rows:
             if re.match(pat, val(r, "iso")):
@@ -125,10 +142,17 @@ def regions() -> list:
         for iso, (label, files) in sorted(by.items()):
             first = PREFER.get(iso) if PREFER.get(iso) in files else sorted(files)[0]
             out.append((iso.lower(), label, [first]))
+    # the same name in two countries (Limburg): with the country's name
+    names = [n for _, n, _ in out]
+    return [(c, f"{n} ({COUNTRY_NAME[c[:2]]})" if names.count(n) > 1 else n, fs) for c, n, fs in out]
+
+
+def regions() -> list:
+    out = iso_regions(ISO)
     by = {}
     for q in UK_CLASSES:
         for r in sparql(f"""SELECT ?item ?itemLabel ?flag WHERE {{ ?item wdt:P31 wd:{q} ; wdt:P41 ?flag .
-            SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }} }}"""):
+            SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,mul,es,pt,nb". }} }}"""):
             by.setdefault(val(r, "item"), (val(r, "itemLabel"), set()))[1].add(file_of(val(r, "flag")))
     seen = set()
     for _, (label, files) in sorted(by.items(), key=lambda kv: kv[1][0]):
@@ -141,11 +165,12 @@ def regions() -> list:
     return out
 
 
-def by_class(group: str, prefix: str, classes: list) -> list:
+def by_class(group: str, prefix: str, classes: list, current: bool = False) -> list:
     values = " ".join(f"wd:{q}" for q in classes)
     rows = sparql(f"""SELECT ?item ?itemLabel ?flag ?n WHERE {{ VALUES ?cls {{ {values} }} ?item wdt:P31 ?cls ; wdt:P41 ?flag ;
       wikibase:sitelinks ?n . FILTER(?n >= {MIN_LINKS[group]})
-      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }} }}""")
+      {"FILTER NOT EXISTS { ?item wdt:P576 [] }" if current else ""}
+      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,mul,es,pt,nb". }} }}""")
     by = {}
     for r in rows:
         q = val(r, "item").rsplit("/", 1)[-1]
@@ -160,13 +185,21 @@ def by_class(group: str, prefix: str, classes: list) -> list:
     return out
 
 
+# group -> (label, the flags, the flag set they join: the group itself unless named here)
 GROUPS = {
     "regions": ("European regions", regions),
+    "regions2": ("More European regions", lambda: iso_regions(ISO_MORE)),
+    "provinces": ("States and provinces", lambda: iso_regions(ISO_WORLD)),
+    "unrecognised": ("Unrecognised states and micronations",
+                     lambda: UNRECOGNISED_EXTRA + by_class("unrecognised", "unrec", UNRECOGNISED, True) + by_class("micronations", "micro", MICRONATIONS, True)),
     "signals": ("Signal and racing flags", lambda: SIGNALS),
     "orgs": ("Organisations", lambda: ORG_EXTRA + by_class("orgs", "org", ["Q245065", "Q484652"])),
     "pride": ("Pride flags", lambda: PRIDE),
     "historical": ("Historical flags", lambda: by_class("historical", "hist", ["Q3024240", "Q1250464", "Q417175"])),
 }
+
+
+SET_OF = {"regions2": "regions"}
 
 
 def commons(files: list) -> dict:
@@ -222,7 +255,7 @@ def main(write: bool, only: list) -> None:
             name = RENAME.get(code, name)
             f.update({"name": name, "image": code,
                       "credit": {"file": file, "page": meta["page"], "licence": meta["licence"], "artist": meta["artist"]}})
-            f["sets"] = sorted(set(f.get("sets", [])) | {group, "all"})
+            f["sets"] = sorted(set(f.get("sets", [])) | {SET_OF.get(group, group), "all"})
             for k in f["sets"]:
                 if code not in db["sets"].setdefault(k, []):
                     db["sets"][k].append(code)
