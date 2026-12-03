@@ -1,0 +1,219 @@
+{
+ "ar-g": {
+  "action": "pad"
+ },
+ "ar-m": {
+  "action": "pad"
+ },
+ "ar-y": {
+  "action": "pad"
+ },
+ "ch-ag": {
+  "action": "crop"
+ },
+ "ch-ar": {
+  "action": "pad"
+ },
+ "ch-be": {
+  "action": "keep"
+ },
+ "ch-ge": {
+  "action": "pad"
+ },
+ "ch-gr": {
+  "action": "pad"
+ },
+ "ch-nw": {
+  "action": "pad"
+ },
+ "ch-sh": {
+  "action": "pad"
+ },
+ "ch-tg": {
+  "action": "keep"
+ },
+ "ch-ur": {
+  "action": "pad"
+ },
+ "ch-vd": {
+  "action": "pad"
+ },
+ "fi-02": {
+  "action": "exclude"
+ },
+ "fi-09": {
+  "action": "exclude"
+ },
+ "fi-15": {
+  "action": "keep"
+ },
+ "fi-16": {
+  "action": "pad"
+ },
+ "fi-17": {
+  "action": "keep"
+ },
+ "fi-19": {
+  "action": "exclude"
+ },
+ "hist-crimean-khanate": {
+  "action": "keep"
+ },
+ "hist-crown-of-aragon": {
+  "action": "keep"
+ },
+ "hist-duchy-of-milan": {
+  "action": "pad"
+ },
+ "hist-emirate-of-granada": {
+  "action": "keep"
+ },
+ "hist-first-bulgarian-empire": {
+  "action": "pad",
+  "note": "extend with white only"
+ },
+ "hist-golden-horde": {
+  "action": "keep"
+ },
+ "hist-goryeo": {
+  "action": "keep"
+ },
+ "hist-grand-duchy-of-lithuania": {
+  "action": "keep"
+ },
+ "hist-inca-empire": {
+  "action": "pad"
+ },
+ "hist-joseon": {
+  "action": "keep"
+ },
+ "hist-kingdom-of-castile": {
+  "action": "keep"
+ },
+ "hist-kingdom-of-hungary": {
+  "action": "keep"
+ },
+ "hist-kingdom-of-leon": {
+  "action": "exclude"
+ },
+ "hist-maratha-empire": {
+  "action": "stretch"
+ },
+ "hist-ottoman-empire": {
+  "action": "keep"
+ },
+ "hist-republic-of-venice": {
+  "action": "keep"
+ },
+ "hist-sasanian-empire": {
+  "action": "keep"
+ },
+ "no-18": {
+  "action": "pad"
+ },
+ "no-31": {
+  "action": "keep"
+ },
+ "no-40": {
+  "action": "pad"
+ },
+ "np": {
+  "action": "keep"
+ },
+ "org-mercosur": {
+  "action": "pad"
+ },
+ "pl-28": {
+  "action": "keep"
+ },
+ "pl-30": {
+  "action": "keep"
+ },
+ "qa": {
+  "action": "keep"
+ },
+ "se-ab": {
+  "action": "pad"
+ },
+ "se-ac": {
+  "action": "pad"
+ },
+ "se-bd": {
+  "action": "pad"
+ },
+ "se-d": {
+  "action": "pad"
+ },
+ "se-e": {
+  "action": "keep"
+ },
+ "se-f": {
+  "action": "keep"
+ },
+ "se-h": {
+  "action": "pad"
+ },
+ "se-i": {
+  "action": "pad"
+ },
+ "se-k": {
+  "action": "pad"
+ },
+ "se-m": {
+  "action": "pad"
+ },
+ "se-o": {
+  "action": "keep"
+ },
+ "se-t": {
+  "action": "keep"
+ },
+ "se-u": {
+  "action": "keep"
+ },
+ "se-x": {
+  "action": "pad"
+ },
+ "se-y": {
+  "action": "keep"
+ },
+ "se-z": {
+  "action": "pad"
+ },
+ "sig-4": {
+  "action": "keep"
+ },
+ "sig-5": {
+  "action": "keep"
+ },
+ "sig-6": {
+  "action": "keep"
+ },
+ "sig-a": {
+  "action": "keep"
+ },
+ "sig-b": {
+  "action": "keep"
+ },
+ "sig-f": {
+  "action": "keep"
+ },
+ "sig-m": {
+  "action": "keep"
+ },
+ "sig-v": {
+  "action": "keep"
+ },
+ "sig-y": {
+  "action": "keep"
+ },
+ "sig-z": {
+  "action": "keep"
+ },
+ "triangular": {
+  "action": "keep"
+ },
+ "us-oh": {
+  "action": "keep"
+ }
+}

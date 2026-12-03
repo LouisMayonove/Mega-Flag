@@ -967,7 +967,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03e";
+    sc.src = "data/profiles.js?v=2026-12-03f";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
