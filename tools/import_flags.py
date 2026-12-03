@@ -70,6 +70,9 @@ PRIDE = [(f"pride-{n.lower().replace(' ', '-')}", f"{n} pride flag", files) for 
 EXCLUDE = {"Q7318"}            # Nazi Germany: its flag is banned in Germany and elsewhere
 # wrongly classed by the queries: current countries, regions already added, not an organisation of states,
 # and flags drawn long after the fact
+# images cropped by hand after download (kept, as files are not downloaded again): the Sasanian
+# flag without its fringe, the Republic of China's first flag only (Commons shows both)
+RENAME = {"hist-republic-of-china": "Republic of China (1912–1928)"}
 SKIP = {"hist-eswatini", "hist-kingdom-of-the-netherlands", "hist-cornwall", "hist-brittany", "org-muslim-brotherhood",
         "hist-xiongnu", "hist-goguryeo", "hist-rashidun-caliphate", "hist-kingdom-of-iberia"}
 MIN_LINKS = {"orgs": 40, "historical": 60}     # only items with this many Wikipedia articles
@@ -216,6 +219,7 @@ def main(write: bool, only: list) -> None:
                 target.write_bytes(get(meta["url"]))
                 time.sleep(0.5)
             f = db["flags"].setdefault(code, {})
+            name = RENAME.get(code, name)
             f.update({"name": name, "image": code,
                       "credit": {"file": file, "page": meta["page"], "licence": meta["licence"], "artist": meta["artist"]}})
             f["sets"] = sorted(set(f.get("sets", [])) | {group, "all"})
