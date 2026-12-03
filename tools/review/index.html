@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mega Flag: flags to review</title>
+<style>
+  :root { --accent: #2f5bd3; --border: #dde1e8; --text-2: #5b6474; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; background: #f4f6f9; color: #1c2330; }
+  header { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--border); padding: 10px 20px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  header h1 { font-size: 1.05rem; margin: 0 12px 0 0; }
+  header select, header label { font: inherit; font-size: .9rem; }
+  .progress { margin-left: auto; color: var(--text-2); font-size: .9rem; }
+  .bar { width: 160px; height: 8px; background: #e6e9ef; border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 8px; }
+  .bar i { display: block; height: 100%; background: #2e9e5b; }
+  main { padding: 16px 20px 60px; display: grid; gap: 14px; }
+  .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .card.done { border-left: 4px solid #2e9e5b; }
+  .card.focus { box-shadow: 0 0 0 2px var(--accent); }
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-bottom: 10px; }
+  .head b { font-size: 1rem; }
+  .head .why { color: #8a5a00; background: #fff4dc; border-radius: 6px; padding: 1px 8px; font-size: .82rem; }
+  .head .muted { color: var(--text-2); font-size: .82rem; }
+  .views { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+  figure { margin: 0; text-align: center; }
+  figure canvas, figure img { display: block; box-shadow: 0 0 0 1px rgba(0,0,0,.12);
+    background: repeating-conic-gradient(#d5d9e0 0 25%, #fff 0 50%) 0 0 / 10px 10px; }
+  figure img.original { max-width: 180px; max-height: 120px; }
+  figcaption { font-size: .75rem; color: var(--text-2); margin-top: 3px; }
+  .option { cursor: pointer; border-radius: 8px; padding: 4px; border: 2px solid transparent; background: none; font: inherit; }
+  .option:hover { border-color: #c9d3ee; }
+  .option.on { border-color: var(--accent); background: #eef2fc; }
+  .option .key { display: inline-block; min-width: 16px; font-size: .7rem; border: 1px solid var(--border); border-radius: 3px; margin-right: 4px; }
+  .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
+  .row2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .btn { font: inherit; font-size: .85rem; border: 1px solid var(--border); background: #f8f9fb; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .btn.on { background: #c0392b; color: #fff; border-color: #c0392b; }
+  .note { flex: 1; min-width: 220px; font: inherit; font-size: .85rem; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .saved { font-size: .75rem; color: #2e9e5b; }
+  .help { color: var(--text-2); font-size: .8rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Flags to review</h1>
+  <select id="f-why"><option value="">Every reason</option><option value="shape">Not a rectangle</option><option value="stretch">Stretched a lot</option></select>
+  <select id="f-set"></select>
+  <label><input type="checkbox" id="f-todo"> Undecided only</label>
+  <span class="help">Keys: ↑/↓ or j/k move, 1–6 pick an option, x exclude</span>
+  <span class="progress"><span id="progress"></span><span class="bar"><i id="bar"></i></span></span>
+</header>
+<main id="list"></main>
+<script src="../../data/db.js"></script>
+<script>
+"use strict";
+const DB = window.MEGAFLAG_DB;
+const W = 150, H = 100;                   // previews: the 3:2 tile the app uses
+const SET_NAMES = { countries: "Countries", regions: "European regions", provinces: "States and provinces", unrecognised: "Unrecognised states and micronations",
+  orgs: "Organisations", historical: "Historical", pride: "Pride", signals: "Signal and racing", all: "Other" };
+const codes = Object.keys(DB.flags).filter(c => DB.flags[c].review).sort((a, b) => DB.flags[a].name.localeCompare(DB.flags[b].name));
+const setOf = c => Object.keys(SET_NAMES).find(k => (DB.flags[c].sets || []).includes(k)) || "all";
+const whyOf = c => DB.flags[c].shaped ? "shape" : "stretch";
+let decisions = {}, focus = 0;
+
+/* ---------- the options, each drawn as the tile it would give ---------- */
+// keep: as now. stretch: the whole flag to 3:2. fill: transparent parts take the colour on their
+// left (a swallowtail becomes a rectangle), then 3:2. crop: the largest part that fills a 3:2 window
+// (the hoist of a pennant, the middle of a square flag). pad: own proportions, centred, its edge
+// colours carried out to fill 3:2. exclude: leave the flag out.
+const OPTIONS = {
+  shape:   [["keep", "keep as now (own shape)"], ["fill", "fill the gaps"], ["stretch", "stretch the image"], ["crop", "crop to a rectangle"]],
+  stretch: [["keep", "keep as now (stretched)"], ["pad", "own proportions, edges extended"], ["crop", "crop to 3:2"], ["shapedkeep", "own proportions, rest empty"]],
+};
+function canvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+function pixels(img) {
+  const c = canvas(img.naturalWidth, img.naturalHeight), x = c.getContext("2d");
+  x.drawImage(img, 0, 0);
+  return x.getImageData(0, 0, c.width, c.height);
+}
+function fromData(d) { const c = canvas(d.width, d.height); c.getContext("2d").putImageData(d, 0, 0); return c; }
+/** the opaque bounding box */
+function bbox(d) {
+  let x0 = d.width, y0 = d.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < d.height; y++) for (let x = 0; x < d.width; x++) if (d.data[4 * (y * d.width + x) + 3] >= 128) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return x1 < 0 ? [0, 0, d.width, d.height] : [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+}
+const prepared = new WeakMap();
+function prepare(img) {            // the pixels and opaque box of an image, read once
+  if (!prepared.has(img)) { const d = pixels(img); prepared.set(img, { d, box: bbox(d), src: fromData(d) }); }
+  return prepared.get(img);
+}
+function render(img, mode) {
+  const out = canvas(W, H), ctx = out.getContext("2d");
+  const { d, box: [bx, by, bw, bh], src } = prepare(img);
+  if (mode === "exclude") return out;
+  if (mode === "keep" && DB.flags[img.dataset.code].shaped || mode === "shapedkeep") {
+    const w = Math.min(W, Math.round(bw * H / bh));
+    ctx.drawImage(src, bx, by, bw, bh, 0, 0, w, H);
+  } else if (mode === "keep" || mode === "stretch") {
+    ctx.drawImage(src, bx, by, bw, bh, 0, 0, W, H);
+  } else if (mode === "fill") {
+    // every transparent pixel takes the colour a little inside the last opaque part on its left
+    // (past any outline); those before the first opaque pixel of their row take the first one's
+    const g = new ImageData(new Uint8ClampedArray(d.data), d.width, d.height), back = Math.max(2, Math.round(bw / 60));
+    const at = (x, y) => 4 * (y * d.width + x), opaque = (x, y) => d.data[at(x, y) + 3] >= 128;
+    for (let y = by; y < by + bh; y++) {
+      let lastX = -1, first = -1;
+      for (let x = bx; x < bx + bw; x++) {
+        if (opaque(x, y)) { if (first < 0) first = x; lastX = x; continue; }
+        if (lastX < 0) continue;
+        let k = Math.max(first, lastX - back);
+        while (k < lastX && !opaque(k, y)) k++;
+        g.data.set([...d.data.slice(at(k, y), at(k, y) + 3), 255], at(x, y));
+      }
+      if (first > bx) {
+        const k = Math.min(first + back, bx + bw - 1), c = opaque(k, y) ? k : first;
+        for (let x = bx; x < first; x++) g.data.set([...d.data.slice(at(c, y), at(c, y) + 3), 255], at(x, y));
+      }
+      if (first < 0 && y > by) g.data.copyWithin(at(bx, y), at(bx, y - 1), at(bx + bw, y - 1));   // an empty row: the one above
+    }
+    ctx.drawImage(fromData(g), bx, by, bw, bh, 0, 0, W, H);
+  } else if (mode === "crop") {
+    let cx = bx, cy = by, cw = bw, ch = bh;
+    if (DB.flags[img.dataset.code].shaped) {
+      // the longest run of columns that are (almost) wholly opaque, and the rows opaque across it
+      const colFull = x => { let n = 0; for (let y = by; y < by + bh; y++) n += d.data[4 * (y * d.width + x) + 3] >= 128; return n >= 0.97 * bh; };
+      let best = [bx, 1], start = -1;
+      for (let x = bx; x <= bx + bw; x++) {
+        if (x < bx + bw && colFull(x)) { if (start < 0) start = x; continue; }
+        if (start >= 0 && x - start > best[1]) best = [start, x - start];
+        start = -1;
+      }
+      [cx, cw] = best;
+      const rowFull = y => { for (let x = cx; x < cx + cw; x++) if (d.data[4 * (y * d.width + x) + 3] < 128) return false; return true; };
+      while (ch > 1 && !rowFull(cy)) { cy++; ch--; }
+      while (ch > 1 && !rowFull(cy + ch - 1)) ch--;
+    }
+    // the middle 3:2 window of that rectangle
+    if (cw / ch > 1.5) { const w = ch * 1.5; cx += (cw - w) / 2; cw = w; }
+    else { const h = cw / 1.5; cy += (ch - h) / 2; ch = h; }
+    ctx.drawImage(src, cx, cy, cw, ch, 0, 0, W, H);
+  } else if (mode === "pad") {
+    const a = bw / bh;
+    if (a < 1.5) {           // tall or square: centred, left and right edge columns carried out
+      const w = Math.round(H * a), x0 = Math.round((W - w) / 2);
+      ctx.drawImage(src, bx, by, bw, bh, x0, 0, w, H);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(out, x0 + 1, 0, 1, H, 0, 0, x0 + 1, H);
+      ctx.drawImage(out, x0 + w - 2, 0, 1, H, x0 + w - 1, 0, W - x0 - w + 1, H);
+    } else {                 // long: centred, top and bottom rows carried out
+      const h = Math.round(W / a), y0 = Math.round((H - h) / 2);
+      ctx.drawImage(src, bx, by, bw, bh, 0, y0, W, h);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(out, 0, y0 + 1, W, 1, 0, 0, W, y0 + 1);
+      ctx.drawImage(out, 0, y0 + h - 2, W, 1, 0, y0 + h - 1, W, H - y0 - h + 1);
+    }
+  }
+  return out;
+}
+
+/* ---------- the list ---------- */
+const $ = s => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : String(k));
+  return e;
+}
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    await fetch("/api/decisions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(decisions) });
+    document.querySelectorAll(".saved").forEach(s => { s.textContent = ""; });
+    const s = document.querySelector(".card.focus .saved");
+    if (s) s.textContent = "saved";
+  }, 250);
+  progress();
+}
+function progress() {
+  const n = codes.filter(c => decisions[c] && decisions[c].action).length;
+  $("#progress").textContent = `${n} of ${codes.length} decided`;
+  $("#bar").style.width = `${100 * n / codes.length}%`;
+}
+function decide(c, action) {
+  decisions[c] = { ...(decisions[c] || {}), action };
+  save();
+  updateCard(c);
+}
+function updateCard(c) {
+  const card = document.getElementById("card-" + c);
+  if (!card) return;
+  const a = decisions[c] && decisions[c].action;
+  card.classList.toggle("done", !!a);
+  card.querySelectorAll(".option").forEach(o => o.classList.toggle("on", o.dataset.action === a));
+  card.querySelector(".exclude").classList.toggle("on", a === "exclude");
+}
+function card(c) {
+  const f = DB.flags[c], file = `../../data/flags/${f.image || c}.png`;
+  const img = h("img", { class: "original", src: file, alt: "" });
+  img.dataset.code = c;
+  const views = h("div", { class: "views" }, h("figure", null, img, h("figcaption", null, `original ${f.original_aspect >= 1 ? f.original_aspect.toFixed(2) + " : 1" : "1 : " + (1 / f.original_aspect).toFixed(2)}`)), h("span", { class: "sep" }));
+  const options = OPTIONS[whyOf(c)];
+  img.addEventListener("load", () => {
+    options.forEach(([action, label], i) => views.append(
+      h("button", { class: "option", type: "button", "data-action": action, onclick: () => decide(c, action) },
+        h("figure", null, render(img, action), h("figcaption", null, h("span", { class: "key" }, i + 1), label)))));
+    updateCard(c);
+  }, { once: true });
+  const note = h("input", { class: "note", type: "text", placeholder: "Note (anything else to do with it)", value: (decisions[c] && decisions[c].note) || "" });
+  note.addEventListener("input", () => { decisions[c] = { ...(decisions[c] || {}), note: note.value }; save(); });
+  return h("section", { class: "card", id: "card-" + c, onclick: () => setFocus(visible().indexOf(c), false) },
+    h("div", { class: "head" }, h("b", null, f.name), h("span", { class: "muted" }, `${c} · ${SET_NAMES[setOf(c)]}`),
+      h("span", { class: "why" }, f.review),
+      f.credit ? h("a", { class: "muted", href: f.credit.page, target: "_blank", rel: "noopener" }, "Commons") : null),
+    views,
+    h("div", { class: "row2" },
+      h("button", { class: "btn exclude", type: "button", onclick: () => decide(c, decisions[c] && decisions[c].action === "exclude" ? null : "exclude") }, "Exclude this flag"),
+      h("button", { class: "btn", type: "button", onclick: () => decide(c, null) }, "Undecided"),
+      note, h("span", { class: "saved" })));
+}
+function visible() {
+  const why = $("#f-why").value, set = $("#f-set").value, todo = $("#f-todo").checked;
+  return codes.filter(c => (!why || whyOf(c) === why) && (!set || setOf(c) === set) && (!todo || !(decisions[c] && decisions[c].action)));
+}
+function renderList() {
+  const list = visible();
+  $("#list").replaceChildren(...list.map(card));
+  focus = Math.min(focus, list.length - 1);
+  setFocus(focus, false);
+}
+function setFocus(i, scroll = true) {
+  const list = visible();
+  if (!list.length || i < 0) return;
+  focus = Math.max(0, Math.min(list.length - 1, i));
+  document.querySelectorAll(".card.focus").forEach(e => e.classList.remove("focus"));
+  const e = document.getElementById("card-" + list[focus]);
+  if (e) { e.classList.add("focus"); if (scroll) e.scrollIntoView({ block: "center", behavior: "smooth" }); }
+}
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "text") return;
+  const list = visible(), c = list[focus];
+  if (e.key === "ArrowDown" || e.key === "j") { setFocus(focus + 1); e.preventDefault(); }
+  else if (e.key === "ArrowUp" || e.key === "k") { setFocus(focus - 1); e.preventDefault(); }
+  else if (c && e.key === "x") decide(c, "exclude");
+  else if (c && /^[1-6]$/.test(e.key)) {
+    const o = OPTIONS[whyOf(c)][+e.key - 1];
+    if (o) { decide(c, o[0]); if (!$("#f-todo").checked) setFocus(focus + 1); }
+  }
+});
+
+(async () => {
+  decisions = await (await fetch("/api/decisions")).json();
+  const sets = [...new Set(codes.map(setOf))];
+  $("#f-set").replaceChildren(h("option", { value: "" }, "Every category"),
+    ...sets.map(k => h("option", { value: k }, `${SET_NAMES[k]} (${codes.filter(c => setOf(c) === k).length})`)));
+  for (const id of ["#f-why", "#f-set", "#f-todo"]) $(id).addEventListener("change", renderList);
+  renderList();
+  progress();
+})();
+</script>
+</body>
+</html>
