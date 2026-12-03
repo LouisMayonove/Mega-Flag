@@ -88,6 +88,7 @@ const opt = {
   set: "", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
   simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 70,
   marks: false,         // dashed marks on weak joins and on filled-in gaps
+  rotate: false,        // the search may turn flags upside down
 };
 
 /* ------------------------------------------------------------------ flag data */
@@ -105,6 +106,72 @@ for (const [c, f] of Object.entries(DB.flags)) {
   FLAGS[c] = { ...f, edges };
 }
 const edgesOf = (c, lvl) => FLAGS[c].edges[lvl];
+
+/* ------------------------------------------------------------------ flags upside down */
+// With the option on, each flag whose sides change when turned gets a twin "<code>@180": its
+// sides are the opposite ones read backwards. The twins are not in any flag set: the search
+// gets them next to their flags, and never uses a flag and its twin both.
+const TURNED = "@180";
+const isTurned = c => typeof c === "string" && c.endsWith(TURNED);
+const unturned = c => isTurned(c) ? c.slice(0, -TURNED.length) : c;
+let rotData = null, rotPromise = null;
+/** data/scores_rot.js, loaded the first time the option is used; registers the twins */
+function loadRot() {
+  if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "data/scores_rot.js?v=2026-12-03g";
+    sc.onload = () => {
+      const data = window.MEGAFLAG_SCORES_ROT;
+      data.has = new Set(data.codes);
+      const flipRuns = runs => runs && runs.map(([col, a, b]) => [col, +(1 - b).toFixed(3), +(1 - a).toFixed(3)]).reverse();
+      for (const c of data.codes) {
+        const f = DB.flags[c], t = c + TURNED, OPP = { top: "bottom", bottom: "top", left: "right", right: "left" };
+        DB.flags[t] = { ...f, name: `${f.name} (upside down)`, turned: c, sets: [] };
+        const edges = {};
+        for (const l of Object.keys(FLAGS[c].edges)) {
+          edges[l] = {};
+          for (const side of Object.keys(OPP)) edges[l][side] = flipRuns(FLAGS[c].edges[l][OPP[side]]);
+        }
+        FLAGS[t] = { ...DB.flags[t], edges, grid: FLAGS[c].grid && FLAGS[c].grid.slice().reverse().map(r => [...r].reverse().join("")) };
+      }
+      rotData = data;                   // in use only once every twin is registered
+      resolve(rotData);
+    };
+    sc.onerror = () => { rotPromise = null; reject(new Error("cannot load the upside-down scores")); };
+    document.head.append(sc);
+  });
+  return rotPromise;
+}
+/** the twins of these flags: [[code, code@180], ...] */
+const twinsOf = codes => rotData ? codes.filter(c => rotData.has.has(c)).map(c => [c, c + TURNED]) : [];
+/** the score table with the twins: every pair of the flags and their twins */
+function turnedTable(T) {
+  const R = rotData, n = T.codes.length, r = R.codes.length, m = n + r;
+  const unpack = b64 => { const bin = atob(b64), o = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) o[i] = bin.charCodeAt(i); return o; };
+  const LL = unpack(R.LL), RR = unpack(R.RR), TT = unpack(R.TT), BB = unpack(R.BB);
+  const codes = [...T.codes, ...R.codes.map(c => c + TURNED)];
+  const right = new Float32Array(m * m), bottom = new Float32Array(m * m);
+  const base = Int32Array.from(R.codes, c => T.index.get(c));      // twin k -> its flag's index
+  for (let i = 0; i < n; i++) {
+    right.set(T.right.subarray(i * n, i * n + n), i * m);
+    bottom.set(T.bottom.subarray(i * n, i * n + n), i * m);
+  }
+  for (let k = 0; k < r; k++) {
+    const a = n + k, ia = base[k];
+    for (let j = 0; j < n; j++) {
+      right[a * m + j] = LL[k * n + j] / 255;           // twin, then a flag on its right
+      right[j * m + a] = RR[k * n + j] / 255;           // a flag, then the twin on its right
+      bottom[a * m + j] = TT[k * n + j] / 255;
+      bottom[j * m + a] = BB[k * n + j] / 255;
+    }
+    for (let l = 0; l < r; l++) {                       // two twins: as their flags, swapped
+      const b = n + l, ib = base[l];
+      right[a * m + b] = T.right[ib * n + ia];
+      bottom[a * m + b] = T.bottom[ib * n + ia];
+    }
+  }
+  return { codes, index: new Map(codes.map((c, i) => [c, i])), right, bottom };
+}
 const setCodes = () => DB.sets[opt.set];
 /** a flag's dominant colour: the named colour covering most of it */
 const DOMINANT = {};
@@ -133,16 +200,22 @@ const adjCache = new Map(), weakCache = new Map(), tableCache = new Map();
 /** the match score of every pair of sides (data/scores.js) */
 function scoreTableOf() {
   if (!tableCache.has("all")) tableCache.set("all", core.unpackScoreTable(window.MEGAFLAG_SCORES));
-  return tableCache.get("all");
+  if (!rotData) return tableCache.get("all");
+  if (!tableCache.has("turned")) tableCache.set("turned", turnedTable(tableCache.get("all")));
+  return tableCache.get("turned");
 }
 /** score of side `side` of a against b (b beyond that side) */
 const scoreOf = (a, side, b) => core.pairScore(scoreTableOf(), a, side, b);
 // Flags may touch where their sides score `threshold` (%) or more; a side with nothing that
 // reaches it takes its best-scoring flags ("weak" matches), so that every side has a neighbour.
+// With the upside-down option on (and its scores loaded), the flags' twins are in too.
+const turning = () => opt.rotate && !!rotData;
 function adjacency(set = opt.set, threshold = opt.threshold) {
-  const key = set + "|" + threshold;
+  const key = set + "|" + threshold + (turning() ? "|turned" : "");
   if (!adjCache.has(key)) {
-    const { adj, weak } = core.scoreAdjacency(scoreTableOf(), new Set(DB.sets[set]), threshold / 100);
+    const members = new Set(DB.sets[set]);
+    if (turning()) for (const [, t] of twinsOf(DB.sets[set])) members.add(t);
+    const { adj, weak } = core.scoreAdjacency(scoreTableOf(), members, threshold / 100);
     adjCache.set(key, adj); weakCache.set(key, weak);
   }
   return adjCache.get(key);
@@ -150,7 +223,7 @@ function adjacency(set = opt.set, threshold = opt.threshold) {
 /** the weak matches ("a side b") of these settings */
 function weakMatches(set = opt.set, threshold = opt.threshold) {
   adjacency(set, threshold);
-  return weakCache.get(set + "|" + threshold);
+  return weakCache.get(set + "|" + threshold + (turning() ? "|turned" : ""));
 }
 const runScoreOf = scoreOf;
 
@@ -209,7 +282,11 @@ function drawFitted(ctx, c, x, y, w, hgt) {
   const g = geom(c);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
   const ww = g.shaped ? Math.min(w, Math.round(g.bw * hgt / g.bh)) : w;
-  ctx.drawImage(im, g.bx, g.by, g.bw, g.bh, x, y, ww, hgt);
+  if (isTurned(c)) {                    // upside down: turned about the tile's centre
+    ctx.save(); ctx.translate(x + w, y + hgt); ctx.rotate(Math.PI);
+    ctx.drawImage(im, g.bx, g.by, g.bw, g.bh, 0, 0, ww, hgt);
+    ctx.restore();
+  } else ctx.drawImage(im, g.bx, g.by, g.bw, g.bh, x, y, ww, hgt);
 }
 /** One flag tile; its image must be loaded (ensureImgs). */
 function drawFlag(ctx, c, x, y, w, hgt) {
@@ -397,7 +474,7 @@ function pinned() {
   const out = [], set = new Set(setCodes());
   for (const key of show.hand) {
     const [x, y] = key.split(",").map(Number), c = show.base && show.base[y] && show.base[y][x];
-    if (c && set.has(c)) out.push([x, y, c]);
+    if (c && set.has(unturned(c)) && (!isTurned(c) || turning())) out.push([x, y, c]);
   }
   return out;
 }
@@ -424,6 +501,7 @@ function searchConfig() {
     for (const b of adj[a].bottom) scores[`${a} bottom ${b}`] = scoreOf(a, "bottom", b);
   }
   cfg.scores = scores;
+  if (turning()) cfg.twins = twinsOf(setCodes());
   return cfg;
 }
 function setStatus(html) { $("#status").innerHTML = html; }
@@ -431,6 +509,10 @@ function setStatus(html) { $("#status").innerHTML = html; }
 async function make(timeOverride) {
   if (run && run.pool) run.pool.stop();
   stopIntro();
+  if (opt.rotate && !rotData) {
+    setStatus("Loading the upside-down scores…");
+    try { await loadRot(); } catch (e) { setStatus(esc(e.message)); return; }
+  }
   const cfg = searchConfig();
   // pinned flags stay where they are; the search fills the grid around them
   const fixed = pinned().length ? pinned() : null;
@@ -441,7 +523,9 @@ async function make(timeOverride) {
   } else show.hand = new Set();
   const adj = adjacency(cfg.flag_set, cfg.threshold);
   const probe = new core.MegaFlagSearch(cfg, adj);
-  const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts();
+  // a mega flag started from a flag upside down is one started from a flag the right way up,
+  // turned as a whole: starting from the flags the right way up is enough
+  const starts = fixed ? [fixed[0][2]] : opt.start && adj[opt.start] ? [opt.start] : probe.defaultStarts().filter(c => !isTurned(c));
   const watching = opt.watch;
   const workers = fixed || (watching && opt.slow > 0) ? 1 : Math.max(1, Math.min(8, Math.floor((navigator.hardwareConcurrency || 2) / 2) || 1));
   const budget = timeOverride || opt.time;
@@ -914,7 +998,7 @@ function renderGrid() {
     flagImg(c), h("span", null, name(c)), sort.note ? h("small", null, sort.note(c, m)) : null)));
 }
 function flagImg(c, cls = "") {
-  return h("img", { src: srcOf(c), alt: "", loading: "lazy", class: (DB.flags[c].shaped ? "shaped " : "") + cls });
+  return h("img", { src: srcOf(c), alt: "", loading: "lazy", class: (DB.flags[c].shaped ? "shaped " : "") + (isTurned(c) ? "turned " : "") + cls });
 }
 async function selectFlag(c) {
   selected = c;
@@ -967,7 +1051,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03f";
+    sc.src = "data/profiles.js?v=2026-12-03g";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
@@ -976,6 +1060,11 @@ function loadProfiles() {
 }
 const profCache = new Map();
 function profileOf(c, s) {
+  if (isTurned(c)) {                    // upside down: the opposite side, read backwards
+    const k = c + " " + s;
+    if (!profCache.has(k)) { const p = profileOf(unturned(c), OPPOSITE_SIDE[s]); profCache.set(k, p && p.map(core.reverseProfile)); }
+    return profCache.get(k);
+  }
   const P = window.MEGAFLAG_PROFILES.flags[c];
   if (!P) return null;
   const k = c + " " + s;
@@ -1113,6 +1202,10 @@ function init() {
   showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
   bind("#start", "start");
+  bind("#rotate", "rotate", Boolean, async () => {
+    if (opt.rotate) await loadRot().catch(() => { opt.rotate = false; $("#rotate").checked = false; });
+    if (selected) selectFlag(selected);
+  });
   bind("#marks", "marks", Boolean, () => { if (show.grid && !intro.on && !(run && run.pool)) { drawStage(show.grid, show.filled); describe(); } });
   bind("#simplicity", "simplicity", Number, () => { if (show.filled) { show.filled = null; fillGaps(); } });
   bind("#cantons", "cantons", Boolean, () => { if (show.filled) { show.filled = null; fillGaps(); } });

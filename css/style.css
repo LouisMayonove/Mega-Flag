@@ -179,6 +179,7 @@ h2 { font-size: 1.3rem; }
 .explore-bar select { font: inherit; font-size: .88rem; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
 .explore-bar .sort { display: inline-flex; align-items: center; gap: 6px; font-size: .88rem; color: var(--text-2); }
 .review-note { color: #8a5a00; background: #fff4dc; border-radius: 6px; padding: 4px 8px; display: inline-block; }
+img.turned { transform: rotate(180deg); }
 .tile small { font-size: .7rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .flag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
 .tile {
