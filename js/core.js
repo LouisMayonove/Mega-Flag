@@ -451,6 +451,9 @@ function MegaFlagCore() {
         cfg.rect_anchor = "corner";
         cfg.group_flags = false;          // every fixed flag keeps its own identity
       } else cfg.fixed = null;
+      // twins: [[a, b], ...] two forms of one flag (the right way up and upside down): using
+      // one uses the other. Branch and bound then tries flags one by one (no groups).
+      if (cfg.twins && cfg.twins.length) cfg.group_flags = false; else cfg.twins = null;
       this.cfg = cfg;
       this.freeRect = cfg.mode === "rect" && cfg.rect_anchor === "free";
       this.codes = Object.keys(adj).sort();
@@ -463,6 +466,11 @@ function MegaFlagCore() {
         return m;
       };
       this.adjmask = this.codes.map(c => SIDES.map(s => mask(adj[c][s])));
+      this.twinI = new Int32Array(n).fill(-1);
+      for (const [a, b] of cfg.twins || []) {
+        const i = index.get(a), j = index.get(b);
+        if (i !== undefined && j !== undefined) { this.twinI[i] = j; this.twinI[j] = i; }
+      }
       const r = rng(0x5EED);
       const rnd = p => 1 + Math.floor(r() * (p - 1));
       this.z1 = this.codes.map(() => rnd(P1));
@@ -522,6 +530,12 @@ function MegaFlagCore() {
         return m;
       }));
       this.tcap = types.map(g => g.length);
+      // the type of each type's twin (types are single flags when there are twins), or -1
+      const ci = new Map(this.codes.map((c, i) => [c, i]));
+      this.twinT = Int32Array.from(types, g => {
+        const j = g.length === 1 ? this.twinI[ci.get(g[0])] : -1;
+        return j >= 0 ? this.typeOf.get(this.codes[j]) : -1;
+      });
       // each type's first flag (index in codes), to look its scores up
       this.rep = this.penalty ? Int32Array.from(types, g => this.codeIndex.get(g[0])) : null;
     }
@@ -646,16 +660,23 @@ function MegaFlagCore() {
 
     _root(i) {
       const n = { placed: new Map([[cellKey(0, 0), i]]), open: new Map(), size: 1,
-                  used: bsWith(new Uint32Array(this.W), i), minx: 0, maxx: 0, miny: 0, maxy: 0,
+                  used: this._use(new Uint32Array(this.W), i), minx: 0, maxx: 0, miny: 0, maxy: 0,
                   s1: this.z1[i], s2: this.z2[i] };
       this._addNeighbours(n.placed, n.open, 0, 0, i);
       return n;
     }
 
+    /** the flags used, with flag i (and its twin) */
+    _use(used, i) {
+      const o = bsWith(used, i), j = this.twinI[i];
+      if (j >= 0) o[j >> 5] |= 1 << (j & 31);
+      return o;
+    }
+
     _child(c) {
       const parent = c.parent, y = cellY(c.cell), x = cellX(c.cell);
       const n = { placed: new Map(parent.placed), open: new Map(parent.open), size: parent.size + 1,
-                  used: bsWith(parent.used, c.i),
+                  used: this._use(parent.used, c.i),
                   minx: Math.min(parent.minx, x), maxx: Math.max(parent.maxx, x),
                   miny: Math.min(parent.miny, y), maxy: Math.max(parent.maxy, y), s1: c.s1, s2: c.s2 };
       n.placed.set(c.cell, c.i);
@@ -795,7 +816,7 @@ function MegaFlagCore() {
       const rows = cfg.max_rows, cols = cfg.max_cols;
       const boxCols = rect && !this.freeRect ? null : cfg.max_cols, boxRows = rect && !this.freeRect ? null : cfg.max_rows;
       const reuse = cfg.reuse_flags, prune = cfg.prune;
-      const tmask = this.tmask, tcap = this.tcap, TW = this.TW, penalty = this.penalty, rep = this.rep;
+      const tmask = this.tmask, tcap = this.tcap, TW = this.TW, penalty = this.penalty, rep = this.rep, twinT = this.twinT;
       const deadline = cfg.time_limit ? Date.now() + cfg.time_limit * 1000 : null;
       const maxStates = cfg.max_states;
       const live = !!this.live;
@@ -867,6 +888,7 @@ function MegaFlagCore() {
         place(cell, t);
         counts[t] += 1;
         if (counts[t] >= tcap[t]) full[t >> 5] |= 1 << (t & 31);
+        if (twinT[t] >= 0) full[twinT[t] >> 5] |= 1 << (twinT[t] & 31);
         const y = cellY(cell), x = cellX(cell);
         if (k === 0) bbox.splice(0, 4, y, y, x, x);
         else { bbox[0] = Math.min(bbox[0], y); bbox[1] = Math.max(bbox[1], y); bbox[2] = Math.min(bbox[2], x); bbox[3] = Math.max(bbox[3], x); }
@@ -928,6 +950,9 @@ function MegaFlagCore() {
             counts[t] += 1;
             const wasFull = (full[t >> 5] >>> (t & 31)) & 1;
             if (counts[t] === tcap[t]) full[t >> 5] |= 1 << (t & 31);
+            // its twin can no longer be used either
+            const tw = twinT[t], twWasFull = tw >= 0 ? (full[tw >> 5] >>> (tw & 31)) & 1 : 1;
+            if (!twWasFull) full[tw >> 5] |= 1 << (tw & 31);
             nodes += 1;
             if (size + 1 > bestScore) {
               bestScore = size + 1; bestPlaced = new Map(placed); bestPen = penNow;
@@ -949,6 +974,7 @@ function MegaFlagCore() {
               rec(size + 1);
             }
             if (!wasFull) full[t >> 5] &= ~(1 << (t & 31));
+            if (!twWasFull) full[tw >> 5] &= ~(1 << (tw & 31));
             counts[t] -= 1;
             penNow -= r;
             unplace(pick, undo);
@@ -1044,6 +1070,12 @@ function MegaFlagCore() {
     p.changes = changes;
     p.cuts = alpha ? null : colourCuts(p);
     return p;
+  }
+  /** A reading taken the other way along its side (the flag turned upside down). */
+  function reverseProfile(p) {
+    const rgb = new Uint8Array(p.rgb.length);
+    for (let i = 0; i < p.n; i++) rgb.set(p.rgb.subarray(3 * (p.n - 1 - i), 3 * (p.n - i)), 3 * i);
+    return profileFromRGB(rgb, p.alpha ? Uint8Array.from(p.alpha).reverse() : null);
   }
   /** Where a reading changes colour (between samples i-1 and i: i - 0.5). A blend sample
    *  between two colours makes one change (at that sample), not two. */
@@ -1306,7 +1338,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, profileFromRGB, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, crop, edgesMatch, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, profileFromRGB, reverseProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, crop, edgesMatch, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }
