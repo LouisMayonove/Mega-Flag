@@ -18,10 +18,8 @@ Groups (each is also a flag set in the app):
 
 Each flag is downloaded from Commons as a 640 px wide PNG into data/flags; its Commons
 page, licence and author go into its entry ("credit"). New flags also join the set "all".
-Then read them like every other flag:
-    uv run python tools/read_flags.py       (in the flag pipeline folder, see that file)
-    uv run --with numpy --with pillow python tools/edge_profiles.py
-    node tools/score_table.js
+Then run the rest of the pipeline (see "Adding flags" in README.md): read_flags,
+edge_profiles, score_table, same_flags, review_flags.
 Only the standard library is used.
 """
 import json

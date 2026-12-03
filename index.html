@@ -6,7 +6,7 @@
 <title>Mega Flag</title>
 <meta name="description" content="Tile the world's flags on a grid so that every pair of touching flags has matching edges. How big can it get?">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'%3E%3Crect width='10' height='10' fill='%23c8102e'/%3E%3Crect x='10' width='10' height='10' fill='%23fff'/%3E%3Crect x='20' width='10' height='10' fill='%230038a8'/%3E%3Crect y='10' width='10' height='10' fill='%23c8102e'/%3E%3Crect x='10' y='10' width='10' height='10' fill='%23fff'/%3E%3Crect x='20' y='10' width='10' height='10' fill='%230038a8'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=2026-12-03g">
+<link rel="stylesheet" href="css/style.css?v=2026-12-03h">
 </head>
 <body>
 
@@ -49,11 +49,11 @@
     <summary>Settings</summary>
     <form class="settings" id="controls" onsubmit="return false">
       <fieldset class="flags-field">
-        <legend>Flags <span class="muted" id="sets-count"></span> <button class="link" type="button" id="sets-all">all / reset</button></legend>
+        <legend>Flags <span class="muted" id="sets-count"></span> <button class="link" type="button" id="sets-all">all categories</button></legend>
         <div class="set-list" id="sets"></div>
         <div class="colours-head">Mostly in <button class="link" type="button" id="colours-all">every colour</button></div>
         <div class="colour-list" id="colours"></div>
-        <label class="check whole"><input type="checkbox" id="whole"> Only whole flags <span class="muted">(leave out Nepal, swallowtails, pennants…)</span></label>
+        <label class="check whole"><input type="checkbox" id="whole"> <span title="Leave out flags that are not rectangles: Nepal, swallowtails, pennants…">Only rectangular flags</span></label>
       </fieldset>
       <fieldset>
         <legend>Mega flag</legend>
@@ -130,7 +130,7 @@
 
   <div class="step">
     <h3><span>1</span>One tile for every flag</h3>
-    <p>Flags come in many proportions, from Switzerland's square to Qatar's 11:28. Every flag is brought to the same 3:2 tile. Where the edge of a flag is plain background, only that background is widened or narrowed, so emblems keep their real shape; a flag with a pattern running across it (Qatar's zigzag, the Union Jack) is stretched as a whole.</p>
+    <p>Flags come in many proportions, from Switzerland's square to Qatar's 11:28. Every flag is brought to the same 3:2 tile. Where the edge of a flag is plain background, only that background is widened or narrowed, so emblems keep their real shape; a flag with a pattern running across it (Qatar's zigzag, the Union Jack) is stretched as a whole. Flags that are not rectangles, or would be stretched a lot, were looked at one by one.</p>
     <div class="demo" id="demo-tiles"></div>
   </div>
 
@@ -154,7 +154,7 @@
 
   <div class="step">
     <h3><span>5</span>The search</h3>
-    <p>Starting from each flag in turn, the search fills the grid one cell at a time, always the cell with the fewest flags that fit, trying the best-scoring flags first. Each flag must match <i>every</i> neighbour already placed. Branches that cannot beat the best mega flag found so far are dropped (branch and bound), and flags with exactly the same neighbours are tried as one. Among equally big mega flags, the one whose joins score best wins. When the search ends before its time is up, no bigger mega flag exists. Flags you pin stay where they are, and the search fills the rest around them.</p>
+    <p>Starting from each flag in turn, the search fills the grid one cell at a time, always the cell with the fewest flags that fit, trying the best-scoring flags first. Each flag must match <i>every</i> neighbour already placed. Branches that cannot beat the best mega flag found so far are dropped (branch and bound), and flags with exactly the same neighbours are tried as one. Among equally big mega flags, the one whose joins score best wins. When the search ends before its time is up, no bigger mega flag exists. Flags you pin stay where they are, and the search fills the rest around them. With <i>Flags may be upside down</i> on, a flag may also be placed turned half round, never twice in the same mega flag.</p>
     <div class="demo" id="demo-search"></div>
   </div>
 
@@ -176,13 +176,13 @@
 
 <div id="tooltip" role="tooltip"></div>
 
-<script src="data/db.js?v=2026-12-03g"></script>
-<script src="data/shallow.js?v=2026-12-03g"></script>
-<script src="data/scores.js?v=2026-12-03g"></script>
+<script src="data/db.js?v=2026-12-03h"></script>
+<script src="data/shallow.js?v=2026-12-03h"></script>
+<script src="data/scores.js?v=2026-12-03h"></script>
 <!-- ?v=: change it when the scripts change, so that browsers do not mix new and cached files -->
-<script src="js/core.js?v=2026-12-03g"></script>
-<script src="js/fictional.js?v=2026-12-03g"></script>
-<script src="js/app.js?v=2026-12-03g"></script>
-<script src="js/how.js?v=2026-12-03g"></script>
+<script src="js/core.js?v=2026-12-03h"></script>
+<script src="js/fictional.js?v=2026-12-03h"></script>
+<script src="js/app.js?v=2026-12-03h"></script>
+<script src="js/how.js?v=2026-12-03h"></script>
 </body>
 </html>

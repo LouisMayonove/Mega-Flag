@@ -5,13 +5,11 @@
 const DB = window.MEGAFLAG_DB;
 const core = MegaFlagCore();
 const { SIDES } = core;
-const PARAMS = core.DEFAULT_PARAMS;
 const ALL_CODES = Object.keys(DB.flags);
 const PAL = DB.palette;                                    // colour name -> [r, g, b]
 // the colour groups the made-up flags in the gaps are designed with (matching uses the scores)
 const LEVEL = "loose";
 const GAP = "#dfe2e7";
-const TOLERANCE = PARAMS.tolerance;
 // The same flag under different names (a country and a historical state, a region and a
 // signal flag...), found by tools/same_flags.py: each flag set keeps one of each group, the
 // first it holds, so a mega flag never shows the same flag twice
@@ -119,7 +117,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03g";
+    sc.src = "data/scores_rot.js?v=2026-12-03h";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -225,7 +223,6 @@ function weakMatches(set = opt.set, threshold = opt.threshold) {
   adjacency(set, threshold);
   return weakCache.get(set + "|" + threshold + (turning() ? "|turned" : ""));
 }
-const runScoreOf = scoreOf;
 
 /* ------------------------------------------------------------------ images */
 const imgPromises = new Map(), imgReady = new Map();
@@ -603,7 +600,7 @@ function finishRun(me, ok) {
   }
   // the layouts whose joins score best first; a layout too much like a better one already
   // listed is left out (core.layoutSimilarity, interchangeable flags counting as the same)
-  const pen = new Map(all.map(pl => [pl, core.layoutPenalty(pl, runScoreOf)]));
+  const pen = new Map(all.map(pl => [pl, core.layoutPenalty(pl, scoreOf)]));
   all.sort((a, b) => pen.get(a) - pen.get(b));
   const group = new Map();
   for (const g of core.flagGroups(exact, Object.keys(exact))) for (const c of g) group.set(c, g[0]);
@@ -673,7 +670,7 @@ function describe() {
     const n = g.flat().filter(Boolean).length, p = pinned().length;
     if (!n) { setStatus(`Empty ${rows} × ${cols} grid: click a cell to place a flag.`); return; }
     setStatus(`<b>${n} flag${n === 1 ? "" : "s"}</b> · ${rows} × ${cols}${p ? ` · ${p} pinned` : ""}` +
-      joinText(core.joinScores(placementsOf(g), runScoreOf).map(j => j[3]), opt.threshold) + fillText());
+      joinText(core.joinScores(placementsOf(g), scoreOf).map(j => j[3]), opt.threshold) + fillText());
     return;
   }
   const full = me.score === rows * cols;
@@ -681,7 +678,7 @@ function describe() {
   if (me.stopped) text += " · stopped";
   else if (!full && me.complete) text += " · the most possible";
   else if (!full) text += ` · best in ${me.budget >= 60 ? `${me.budget / 60} min` : `${me.budget} s`}`;
-  text += joinText(core.joinScores(me.ties[me.tie], runScoreOf).map(j => j[3]), me.cfg.threshold);
+  text += joinText(core.joinScores(me.ties[me.tie], scoreOf).map(j => j[3]), me.cfg.threshold);
   setStatus(text + fillText());
 }
 function fillText() {
@@ -742,8 +739,8 @@ async function drawStage(grid, filled) {
       if (!c || Fictional.isFake(c)) return;
       const r = row[x + 1], b = grid[y + 1] && grid[y + 1][x];
       const marks = [];
-      if (r && !Fictional.isFake(r) && runScoreOf(c, "right", r) < t) marks.push([(x + 1) * tw, y * th + (th - len) / 2, (x + 1) * tw, y * th + (th + len) / 2]);
-      if (b && !Fictional.isFake(b) && runScoreOf(c, "bottom", b) < t) marks.push([x * tw + (tw - len) / 2, (y + 1) * th, x * tw + (tw + len) / 2, (y + 1) * th]);
+      if (r && !Fictional.isFake(r) && scoreOf(c, "right", r) < t) marks.push([(x + 1) * tw, y * th + (th - len) / 2, (x + 1) * tw, y * th + (th + len) / 2]);
+      if (b && !Fictional.isFake(b) && scoreOf(c, "bottom", b) < t) marks.push([x * tw + (tw - len) / 2, (y + 1) * th, x * tw + (tw + len) / 2, (y + 1) * th]);
       for (const [x0, y0, x1, y1] of marks) {
         for (const [col, off] of [["#fff", 0], ["#e07b12", lw * 1.4]]) {
           ctx.strokeStyle = col; ctx.lineDashOffset = off; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
@@ -974,6 +971,10 @@ const SORTS = {
 /** the category and colour lists of the filters: those of the flags chosen above, with their counts */
 function fillExploreFilters() {
   const codes = setCodes();
+  // "marked for review" only while some flag is (tools/review_flags.py)
+  const review = $("#f-shape option[value=review]");
+  review.hidden = !codes.some(c => DB.flags[c].review);
+  if (review.hidden && $("#f-shape").value === "review") $("#f-shape").value = "";
   const fill = (sel, first, items) => {
     const v = sel.value;
     sel.replaceChildren(h("option", { value: "" }, first), ...items.filter(([, , n]) => n).map(([k, label, n]) => h("option", { value: k }, `${label} (${n})`)));
@@ -1051,7 +1052,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03g";
+    sc.src = "data/profiles.js?v=2026-12-03h";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
@@ -1146,11 +1147,14 @@ function init() {
     h("i", { style: `background: rgb(${PAL[k].join(",")})` }), colCount.set(k, h("span")).get(k))));
   // the counts: each category with the colours chosen, each colour with the categories chosen
   const showCounts = () => {
+    $("#sets-all").textContent = choice.categories.length === CATEGORIES.length ? "back to countries and territories" : "all categories";
     $("#sets-count").textContent = `${setCodes().length} flags`;
     for (const [k] of CATEGORIES) catCount.get(k).textContent = flagsOf([k], choice.colours).length;
     for (const k of COLOURS) {
       const on = choice.colours.includes(k);
-      colCount.get(k).textContent = flagsOf(choice.categories, [k]).length;
+      const n = flagsOf(choice.categories, [k]).length;
+      colCount.get(k).textContent = n;
+      colours.querySelector(`[data-colour=${k}]`).classList.toggle("none", !n);   // no flag of the categories
       colours.querySelector(`[data-colour=${k}]`).setAttribute("aria-pressed", on);
     }
   };
