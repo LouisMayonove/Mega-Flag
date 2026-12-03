@@ -47,7 +47,9 @@ function MegaFlagFictional(core, PAL, hooks) {
   const registry = new Map();               // id -> fictional flag
   let counter = 0;
 
-  const rgb = n => `rgb(${PAL[n].join(",")})`;
+  // while one made-up flag is drawn: its colours in the shades of its neighbours (name -> [r, g, b])
+  let shades = null;
+  const rgb = n => `rgb(${(shades && shades[n] || PAL[n]).join(",")})`;
   const paletteAt = level => [...new Set(core.NAMES.map(n => core.fold(n, level)))];
   function canvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
   function rng(seed) {
@@ -517,6 +519,76 @@ function MegaFlagFictional(core, PAL, hooks) {
     });
   }
   function readDesign(d, level, params, w, h) { return readDesigns([d], level, params, w, h)[0]; }
+
+  /* ---------------- the sides read as the real flags' sides are (tools/edge_profiles.py) ---------------- */
+  // 40 colours along each side, at two depths, each the mean of its stretch over a band two
+  // pixels deep: scored against the neighbours with core.sideScore, like real flags
+  const PW = 120, PH = 80, DEPTHS = [0.015, 0.03], SAMPLES = 40;
+  let patlas = null;
+  function profilesOf(designs, withShades) {
+    const per = Math.max(1, Math.min(designs.length, Math.floor(4096 / PW)));
+    const W = per * PW, H = Math.ceil(designs.length / per) * PH;
+    if (!patlas || patlas.canvas.width < W || patlas.canvas.height < H) {
+      const cv = canvas(Math.max(W, patlas ? patlas.canvas.width : 0), Math.max(H, patlas ? patlas.canvas.height : 0));
+      patlas = cv.getContext("2d", { willReadFrequently: true });
+    }
+    const AW = patlas.canvas.width;
+    patlas.clearRect(0, 0, W, H);
+    shades = withShades;
+    try { designs.forEach((d, i) => drawDesign(patlas, d, (i % per) * PW, Math.floor(i / per) * PH, PW, PH)); }
+    finally { shades = null; }
+    const data = patlas.getImageData(0, 0, AW, H).data;
+    return designs.map((d, i) => {
+      const ox = (i % per) * PW, oy = Math.floor(i / per) * PH, out = {};
+      for (const side of SIDES) {
+        const vertical = side === "left" || side === "right", len = vertical ? PH : PW;
+        out[side] = DEPTHS.map(depth => {
+          const k = Math.round(depth * (vertical ? PW : PH)), rgbs = new Uint8Array(SAMPLES * 3);
+          for (let j = 0; j < SAMPLES; j++) {
+            const a = Math.round(j * len / SAMPLES), b = Math.round((j + 1) * len / SAMPLES), sum = [0, 0, 0];
+            let m = 0;
+            for (let t = a; t < b; t++) for (let band = 0; band < 2; band++) {
+              const x = side === "left" ? k + band : side === "right" ? PW - k - 2 + band : t;
+              const y = side === "top" ? k + band : side === "bottom" ? PH - k - 2 + band : t;
+              const q = 4 * ((oy + y) * AW + ox + x);
+              sum[0] += data[q]; sum[1] += data[q + 1]; sum[2] += data[q + 2]; m++;
+            }
+            for (let c = 0; c < 3; c++) rgbs[3 * j + c] = Math.round(sum[c] / Math.max(1, m));
+          }
+          return core.profileFromRGB(rgbs);
+        });
+      }
+      return out;
+    });
+  }
+  /** the neighbours' shades of the palette colours: each sample of their touching sides goes to
+   *  the nearest palette colour, and each colour takes the mean of its samples */
+  function shadesOf(reqProfiles, palette) {
+    const sum = {}, cnt = {};
+    for (const prof of Object.values(reqProfiles)) {
+      const p = prof[0];
+      for (let i = 0; i < p.n; i++) {
+        if (p.alpha && !p.alpha[i]) continue;
+        const c = [p.rgb[3 * i], p.rgb[3 * i + 1], p.rgb[3 * i + 2]];
+        let best = null, bd = Infinity;
+        for (const n of palette) {
+          const d = PAL[n].reduce((t, v, k) => t + (v - c[k]) ** 2, 0);
+          if (d < bd) { bd = d; best = n; }
+        }
+        sum[best] = (sum[best] || [0, 0, 0]).map((v, k) => v + c[k]);
+        cnt[best] = (cnt[best] || 0) + 1;
+      }
+    }
+    const out = {};
+    for (const n of Object.keys(sum)) if (cnt[n] >= 2) out[n] = sum[n].map(v => Math.round(v / cnt[n]));
+    return out;
+  }
+  /** how badly a design's sides match the neighbours: the mean of 1 - side score (core.sideScore) */
+  function profileMismatch(prof, reqProfiles) {
+    let t = 0, n = 0;
+    for (const [s, want] of Object.entries(reqProfiles)) { t += 1 - core.sideScore(prof[s], want).score; n++; }
+    return n ? t / n : 0;
+  }
   // scores of designs at the scoring size; designs recur from gap to gap
   const scoreCache = new Map();
   let cacheParams = null;
@@ -714,6 +786,8 @@ function MegaFlagFictional(core, PAL, hooks) {
     const cur = grid.map(r => r.slice());
     const palette = paletteAt(opts.level);
     const edgesOf = c => registry.has(c) ? registry.get(c).edges : opts.edgesOf(c);
+    // the side colours of a flag (real, or made up here): [depth 0, depth 1], or null
+    const profileOf = (c, s) => registry.has(c) ? registry.get(c).profiles[s] : opts.profileOf ? opts.profileOf(c, s) : null;
     const pending = new Set(), unfilled = [], fakes = [];
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (!cur[y][x]) pending.add(y * cols + x);
     const total = pending.size;
@@ -813,6 +887,18 @@ function MegaFlagFictional(core, PAL, hooks) {
         return nx >= 0 && ny >= 0 && nx < cols && ny < rows && pending.has(ny * cols + nx);
       }));
       const cands = candidatesFor(pickReq, opts.tolerance, pick, r, opts.cantons, openSides, realBases), scores = scoreDesigns(cands, opts.level, opts.params);
+      // the neighbours' real side colours: designs are drawn in their shades and scored as real flags are
+      const reqProfiles = {};
+      for (const s of Object.keys(pickReq)) {
+        const nb = cur[y + STEP[s][1]][x + STEP[s][0]], p = profileOf(nb, OPP[s]);
+        if (p) reqProfiles[s] = p;
+      }
+      const byProfile = Object.keys(pickReq).length > 0 && Object.keys(reqProfiles).length === Object.keys(pickReq).length;
+      const gapShades = byProfile ? shadesOf(reqProfiles, palette) : null;
+      const misOf = (designs, sc) => byProfile
+        ? profilesOf(designs, gapShades).map(p => profileMismatch(p, reqProfiles))
+        : sc.map(v => mismatch(v.edges, pickReq, opts.tolerance));
+      const candMis = misOf(cands, scores);
       const plain = new Map();                         // designs without a canton -> {mis, cx}
       // free-form layouts look less like a flag than stripes, bands or a real flag of the
       // same measured complexity: a small extra cost for being an unusual layout
@@ -821,12 +907,14 @@ function MegaFlagFictional(core, PAL, hooks) {
       const PRIOR = { grid: 0.6, nearest: 0.6, band: 0.2, tri: 0.2, real: -0.02 };
       const withPrior = d => PRIOR[d.kind] || 0;
       const cxOf = (d, raw) => { const c = raw + withPrior(d); return c / (c + 2); };
-      cands.forEach((d, i) => { if (!d.canton) plain.set(JSON.stringify(d), { mis: mismatch(scores[i].edges, pickReq, opts.tolerance), cx: cxOf(d, scores[i].cx) }); });
+      cands.forEach((d, i) => { if (!d.canton) plain.set(JSON.stringify(d), { mis: candMis[i], cx: cxOf(d, scores[i].cx) }); });
       // bases of canton designs that are not candidates themselves (real flags): scored for comparison only
       const missing = [];
       for (const d of cands) if (d.canton) { const { canton, ...base } = d; if (!plain.has(JSON.stringify(base))) missing.push(base); }
-      if (missing.length) scoreDesigns(missing, opts.level, opts.params).forEach((sc, i) =>
-        plain.set(JSON.stringify(missing[i]), { mis: mismatch(sc.edges, pickReq, opts.tolerance), cx: cxOf(missing[i], sc.cx) }));
+      if (missing.length) {
+        const sc = scoreDesigns(missing, opts.level, opts.params), mis = misOf(missing, sc);
+        sc.forEach((v, i) => plain.set(JSON.stringify(missing[i]), { mis: mis[i], cx: cxOf(missing[i], v.cx) }));
+      }
       for (let i = 0; i < cands.length; i++) {
         const d = cands[i];
         let mis, cx;
@@ -840,7 +928,7 @@ function MegaFlagFictional(core, PAL, hooks) {
           const { canton, ...base } = d, b = plain.get(JSON.stringify(base));
           const touched = CORNER[canton].filter(s => pickReq[s]);
           if (!b || !touched.some(s => sideMismatch(scores[i].edges[s], pickReq[s], opts.tolerance) <= 0.12 && ujHalf(pickReq[s]))) continue;
-          mis = mismatch(scores[i].edges, pickReq, opts.tolerance);
+          mis = candMis[i];
           if (mis >= b.mis - 0.02) continue;
           cx = b.cx;
         } else ({ mis, cx } = plain.get(JSON.stringify(d)));
@@ -850,10 +938,14 @@ function MegaFlagFictional(core, PAL, hooks) {
       }
       if (best) {
         const edges = edgesOfDesign(best.d, opts.level, opts.params);      // full-size read: what neighbours see
-        const exact = matches(edges, pickReq, opts.tolerance);
+        const profiles = profilesOf([best.d], gapShades)[0];
+        // exact: every side reaches the threshold (with side colours), or matches (without)
+        const exact = byProfile && opts.threshold != null
+          ? Object.entries(reqProfiles).every(([s, want]) => core.sideScore(profiles[s], want).score >= opts.threshold)
+          : matches(edges, pickReq, opts.tolerance);
         const id = "~" + (++counter);
-        registry.set(id, { id, design: best.d, edges, name: `Fictional flag ${fakes.length + 1}`, kind: kindOf(best.d),
-                           exact, mismatch: mismatch(edges, pickReq, opts.tolerance), complexity: best.cx });
+        registry.set(id, { id, design: best.d, edges, profiles, shades: gapShades, name: `Fictional flag ${fakes.length + 1}`, kind: kindOf(best.d),
+                           exact, mismatch: byProfile ? profileMismatch(profiles, reqProfiles) : mismatch(edges, pickReq, opts.tolerance), complexity: best.cx });
         cur[y][x] = id;
         fakes.push(id);
       } else unfilled.push({ x, y, reason: "no design could be built" });
@@ -867,7 +959,12 @@ function MegaFlagFictional(core, PAL, hooks) {
     fillGaps,
     isFake: c => typeof c === "string" && c[0] === "~",
     get: id => registry.get(id),
-    draw: (ctx, id, x, y, w, h, style = "original") => { const f = registry.get(id); if (f) drawDesign(ctx, f.design, x, y, w, h, style); },
+    draw: (ctx, id, x, y, w, h, style = "original") => {
+      const f = registry.get(id);
+      if (!f) return;
+      shades = f.shades;
+      try { drawDesign(ctx, f.design, x, y, w, h, style); } finally { shades = null; }
+    },
     baseCode: id => { const f = registry.get(id); return f && f.design.kind === "real" ? f.design.code : null; },
   };
 }

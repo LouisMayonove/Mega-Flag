@@ -695,8 +695,11 @@ async function fillGaps() {
   const btn = $("#fill");
   btn.disabled = true;
   const grid = show.base;
+  let profiles = true;
+  try { await loadProfiles(); } catch (e) { profiles = false; }     // without them: by named colours
   const result = await Fictional.fillGaps(grid, {
     level: LEVEL, tolerance: TOLERANCE, params: PARAMS, simplicity: opt.simplicity, cantons: opt.cantons,
+    profileOf: profiles ? (c, s) => profileOf(c, s) : null, threshold: run.cfg.threshold / 100,
     real: { codes: DB.sets[run.cfg.flag_set], reuse: true, allowSelf: true,
             fits: (c, side, nb) => adjacency(run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
     edgesOf: c => edgesOf(c, LEVEL),

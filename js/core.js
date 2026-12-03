@@ -1028,10 +1028,15 @@ function MegaFlagCore() {
   function decodeProfile(entry) {
     const [b64, mask] = Array.isArray(entry) ? entry : [entry, null];
     const bin = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("binary");
-    const n = bin.length / 3, rgb = new Uint8Array(bin.length), lab = new Float32Array(n * 3);
+    const rgb = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) rgb[i] = bin.charCodeAt(i);
+    return profileFromRGB(rgb, mask ? Uint8Array.from(mask, ch => ch === "1" ? 1 : 0) : null);
+  }
+  /** A side reading from its samples' colours (r, g, b, r, g, b...), as decodeProfile makes it:
+   *  also for drawn flags, such as the made-up flags in the gaps. alpha: 1 = opaque, or null. */
+  function profileFromRGB(rgb, alpha = null) {
+    const n = rgb.length / 3, lab = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) lab.set(srgbToOklab(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]), 3 * i);
-    const alpha = mask ? Uint8Array.from(mask, ch => ch === "1" ? 1 : 0) : null;
     const p = { rgb, lab, alpha, n, weighted: new Map() };
     p.plain = plainColour(p);
     let changes = 0;
@@ -1301,7 +1306,7 @@ function MegaFlagCore() {
   return {
     SIDES, OPPOSITE, NAMES, NONE, NONE_IDX, STRICTNESS, LEVELS, DEFAULT_PARAMS, DEFAULT_CONFIG,
     fold, foldLut, hsv, classifyHSV, classify, classifyPixels, toRuns, finishEdge,
-    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, crop, edgesMatch, restrict, toGrid,
+    edgeSamplePoints, extractFlag, dropCornerWedges, SCORE, decodeProfile, profileFromRGB, sideScore, scoreTable, unpackScoreTable, pairScore, scoreAdjacency, joinScores, layoutPenalty, flagGroups, placementKey, layoutCells, nearSame, layoutSimilarity, layoutParts, partsSimilarity, SIMILARITY, crop, edgesMatch, restrict, toGrid,
     MegaFlagSearch, cellKey,
   };
 }
