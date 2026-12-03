@@ -84,7 +84,11 @@ def main() -> None:
         img = Image.open(ROOT / "data" / "flags" / f"{file}.png")
         aspect = round(img.width / img.height, 3)
         if file not in fitted:
-            tile, how = (None, None) if flag_db.is_shaped(flag_db.trim(img.convert("RGBA"))) else refit.refit(img, flag_db.classify)
+            fix = ROOT / "data" / "fixed" / f"{file}.png"         # a tile chosen in review (tools/apply_review.py)
+            if fix.exists():
+                tile = Image.open(fix).convert("RGBA")
+            else:
+                tile, how = (None, None) if flag_db.is_shaped(flag_db.trim(img.convert("RGBA"))) else refit.refit(img, flag_db.classify)
             if tile is not None:
                 tile.save(tiles / f"{file}.png", optimize=True)
             fitted[file] = tile

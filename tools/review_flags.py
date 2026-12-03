@@ -7,6 +7,7 @@ Run it after tools/read_flags.py, which says which flags are shaped (not a recta
 swallowtails, pennants, fringes or margins left in the image) and which get a tile where only the
 background is widened or narrowed ("tile"). The others are stretched as a whole to 3:2: by more
 than STRETCH (in either direction), their emblems and patterns look distorted.
+Flags already decided on in the review app (tools/review_decisions.json) are not marked again.
 Only the standard library is used.
 """
 import json
@@ -31,9 +32,11 @@ def reason(f: dict) -> str:
 def main(write: bool) -> None:
     path = ROOT / "data" / "db.js"
     db = json.loads(path.read_text(encoding="utf-8")[len(PREFIX):].rstrip().rstrip(";"))
+    decided_file = ROOT / "tools" / "review_decisions.json"
+    decided = json.loads(decided_file.read_text(encoding="utf-8")) if decided_file.exists() else {}
     marked = []
     for code, f in sorted(db["flags"].items()):
-        r = reason(f)
+        r = "" if (decided.get(code) or {}).get("action") else reason(f)
         f.pop("review", None)
         if r:
             f["review"] = r

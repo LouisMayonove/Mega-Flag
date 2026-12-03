@@ -89,7 +89,9 @@ EXCLUDE = {"Q7318"}            # Nazi Germany: its flag is banned in Germany and
 # flag without its fringe, the Republic of China's first flag only (Commons shows both)
 RENAME = {"hist-republic-of-china": "Republic of China (1912–1928)"}
 SKIP = {"hist-eswatini", "hist-kingdom-of-the-netherlands", "hist-cornwall", "hist-brittany", "org-muslim-brotherhood",
-        "hist-xiongnu", "hist-goguryeo", "hist-rashidun-caliphate", "hist-kingdom-of-iberia"}
+        "hist-xiongnu", "hist-goguryeo", "hist-rashidun-caliphate", "hist-kingdom-of-iberia",
+        # excluded in review (tools/review_decisions.json): pennants too long to tile
+        "fi-02", "fi-09", "fi-19", "hist-kingdom-of-leon"}
 MIN_LINKS = {"orgs": 40, "historical": 60, "unrecognised": 10, "micronations": 8}     # only items with this many Wikipedia articles
 
 
