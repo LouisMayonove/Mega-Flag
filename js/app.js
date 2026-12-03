@@ -117,7 +117,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03j";
+    sc.src = "data/scores_rot.js?v=2026-12-03k";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -973,7 +973,6 @@ const SORTS = {
   colour: { key: c => COLOURS.indexOf(DOMINANT[c]), note: c => COLOUR_TEXT(DOMINANT[c]) },
   uniform: { key: c => evenColours(c), note: c => `${evenColours(c).toFixed(1)} even colours` },
   colours: { key: c => colourCount(c), note: c => `${colourCount(c)} colour${colourCount(c) === 1 ? "" : "s"}` },
-  aspect: { key: c => DB.flags[c].original_aspect, note: c => { const a = DB.flags[c].original_aspect; return a >= 1 ? `${a.toFixed(2)} : 1` : `1 : ${(1 / a).toFixed(2)}`; } },
 };
 /** the category and colour lists of the filters: those of the flags chosen above, with their counts */
 function fillExploreFilters() {
@@ -1059,7 +1058,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03j";
+    sc.src = "data/profiles.js?v=2026-12-03k";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
