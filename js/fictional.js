@@ -1,56 +1,67 @@
-/* Made-up flags: fill the gaps of a mega flag with plausible flags drawn from as few
- * lines as possible, in the colours of the flags around them.
+/* Made-up flags: fill the gaps of a mega flag with plausible flags whose lines continue
+ * the boundaries of the flags around them, in those flags' colours.
  *
- * A design is a stack of painted layers:
- *   stripes  horizontal or vertical stripes (a plain field has none)
- *   then at most one of: a canton, a cross, a hoist or fly triangle, a diagonal
- *   division, a diagonal band, a saltire; and optionally a Union Jack canton.
- * Lines and edges sit on a few positions only: simple fractions of the flag (1/2, 1/3,
- * 1/4, 1/5...) and the colour changes along the touching sides of the neighbours. Stripes
- * and bands are never thinner than MIN_BAND, neighbouring regions always differ clearly
- * in colour, and a design has at most MAX_COLOURS colours.
+ * Coordinates: x across the width (0..1.5), y down the height (0..1), in flag heights.
  *
- * Colours: the colours along the touching sides of the real neighbours, grouped in
- * OKLab (no fixed palette). Every region takes one of them.
- *
- * Cost of a whole filling (lower is better):
- *     E = lambda * sum over made-up flags of L(design)  +  sum over joins of J(score)
- *   L  description length: 1 per straight line (a stripe boundary, a diagonal), 1.25 per
- *      thick line (a band, one arm of a cross), 2 per canton or triangle, plus 0.15 per
- *      colour after the first and 0.1 per position that is not a simple fraction;
- *   J  for each join of a made-up flag (with a real flag or another made-up one):
- *      max(0, threshold - side score) + 0.05 * (1 - side score), the side score being
- *      core.sideScore, the score the search uses for real flags. Past the threshold a
- *      closer match is worth almost nothing, so the simplest design that matches wins.
- *   lambda grows with the "simple" setting.
- * Real flags of the chosen set can fill a gap too (where they reach the threshold with
- * every real neighbour, as the search would allow them): they cost slightly less than
- * any made-up flag, so a real flag that fits is preferred.
- *
- * All the gaps are chosen together, for each group of touching gaps:
- *   1. candidates: for each gap, every layout above, coloured by the colours its
- *      neighbours show where it touches them; the best ones kept;
- *   2. the best combination of candidates (branch and bound, joins between gaps included);
- *   3. local improvement: each gap is designed again with all its neighbours, made-up
- *      ones included, as fixed sides; a new design is kept only if it lowers E.
+ * 1. Where lines come in. Every colour change along a touching side of a neighbour is an
+ *    entry point. Its direction (the isophote) is traced a quarter of the flag deep into
+ *    the neighbour (in its colour grid) and continued straight into the gap: a vertical
+ *    stripe boundary comes in straight down, the edge of Czechia's triangle comes in at its
+ *    slant. A corner where two touching sides show different colours is an entry point too,
+ *    with no direction.
+ * 2. Shapes. A design is a background colour with up to MAX_LAYERS shapes painted on it,
+ *    each bounded by straight lines that start at entry points:
+ *      split     one line: an entry point continued along its direction to the far
+ *                border, or a straight line joining two entry points; either side of it;
+ *      band      the part of the border between two neighbouring entry points, closed by
+ *                their two directions when these do not meet (a stripe carried across);
+ *      triangle  the same part of the border closed at an apex: where the two directions
+ *                meet, another entry point, the centre of the flag, or the point that gives
+ *                the base angles of 30, 45 or 60 degrees (a blue side between three yellow
+ *                ones becomes a blue triangle on yellow);
+ *      a Union Jack canton, next to a neighbour that shows one.
+ *    Nothing weird: lines of two shapes cross at MIN_CROSS or more (a cross, never a K);
+ *    every line meets the border at 20 to 160 degrees, and two lines meet at 30 or more;
+ *    no region (after painting) thinner than MIN_THICK or smaller than MIN_AREA; touching
+ *    regions differ clearly in colour; at most MAX_COLOURS colours.
+ * 3. Colours: the colours along the touching sides of the real neighbours, grouped in
+ *    OKLab (no fixed palette). A region takes the colour its part of the border shows.
+ * 4. Cost of a whole filling (lower is better):
+ *        E = lambda * sum over made-up flags of L  +  sum over joins of J(score)
+ *    L  lines drawn (a band of two parallel lines counts 1.25) and 0.15 per colour after the
+ *       first; plus, whatever the setting, DEV_COST per radian a line turns away from the
+ *       boundary it continues (MAX_DEV at most);
+ *    J  for every join of a made-up flag: max(0, threshold - side score) + 0.05 * (1 - side
+ *       score), the side score being core.sideScore, as the search scores real flags.
+ *    lambda grows with the "simple" setting. Real flags of the chosen set that reach the
+ *    threshold with every real neighbour compete too, slightly cheaper than any made-up flag.
+ * 5. Choice: for each group of touching gaps, the best designs of each gap (a beam search
+ *    over shapes), then the best combination (branch and bound, joins between gaps
+ *    included), then each gap designed again with all its neighbours fixed, its made-up
+ *    neighbours' lines included, while that lowers E.
  */
 function MegaFlagFictional(core) {
   "use strict";
   const SIDES = core.SIDES, OPP = core.OPPOSITE;
   const STEP = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
-  const ASPECT = 1.5;                       // width / height
-  const MIN_BAND = 0.1;                     // narrowest stripe or band, in flag heights
+  const FW = 1.5;                           // flag width, in flag heights
   const MAX_COLOURS = 4;
   const MIN_CONTRAST = 12;                  // OKLab x 100 between touching regions
   const CLUSTER_RADIUS = 10;                // OKLab x 100: samples this close are one colour
-  const CANON = [0.2, 0.25, 1 / 3, 0.4, 0.5, 0.6, 2 / 3, 0.75, 0.8];
-  const SNAP = 0.03;                        // a neighbour's colour change this close to a simple fraction uses it
+  const MIN_BORDER_ANGLE = 20 * Math.PI / 180, MIN_APEX_ANGLE = 30 * Math.PI / 180;
+  const MIN_THICK = 0.06;                   // thinnest region (2 area / perimeter), in flag heights
+  const MIN_AREA = 0.015;                   // smallest region, share of the flag
   const SAMPLES = 40, DEPTHS = [0.025, 0.04], SUB = 4;   // side readings, as tools/edge_profiles.py reads real flags
-  const RW = 18, RH = 12;                   // raster for touching regions and hidden layers
+  const RW = 36, RH = 24;                   // raster for regions (a pixel is 1/24 of the height both ways)
+  const TRACE = 6;                          // grid cells (a quarter of the height) a boundary is traced into a neighbour
+  const MAX_ENTRIES = 14;                   // entry points kept per gap (the clearest colour changes)
+  const MAX_LAYERS = 3, BEAM = 40;
+  const DEV_COST = 0.25;                    // per radian a line turns away from the boundary it continues (whatever the setting)
+  const MAX_DEV = 30 * Math.PI / 180;       // the most a line may turn away from it
+  const MIN_CROSS = 60 * Math.PI / 180;     // lines of two shapes cross at this angle at least (a cross, not a K)
   const KEEP = 40;                          // candidates per gap for the joint choice
   const PRESCORE = 150;                     // candidates scored exactly per gap
   const NODES = 300000;                     // branch and bound budget per group of gaps
-  const LINES = { rect: 2, cross: 2.5, tri: 2, half: 1, diag: 1.25, saltire: 2.5 };
   const UJ_RGB = { blue: [1, 33, 105], white: [255, 255, 255], red: [200, 16, 46] };
   const UJ = { blue: -1, white: -2, red: -3 };
   const registry = new Map();               // id -> made-up flag
@@ -107,21 +118,100 @@ function MegaFlagFictional(core) {
     return C.filter((c, i) => !C.some((a, j) => j < i && C.some((b, k) => k < i && k !== j && between(c, a, b)))).slice(0, 8);
   }
 
+
   /* ---------------- geometry ---------------- */
-  // u, v: 0..1 across the width and the height. Slots: stripes 0..cuts.length, then one per
-  // layer; the Union Jack's own colours are UJ.blue, UJ.white, UJ.red.
-  const DIAG_NORM = Math.hypot(1 / ASPECT, 1);
-  function inLayer(L, u, v) {
-    switch (L.t) {
-      case "rect": return u >= L.x0 && u < L.x1 && v >= L.y0 && v < L.y1;
-      case "cross": return (u >= L.x0 && u < L.x1) || (v >= L.y0 && v < L.y1);
-      case "tri": { const x = L.side === "left" ? u : 1 - u; return x < L.d * (1 - Math.abs(2 * v - 1)); }
-      case "half": return L.dir === "/" ? u + v > 1 : u > v;
-      case "diag": return Math.abs(L.dir === "/" ? u + v - 1 : v - u) / DIAG_NORM < L.w / 2;
-      case "saltire": return Math.abs(u + v - 1) / DIAG_NORM < L.w / 2 || Math.abs(v - u) / DIAG_NORM < L.w / 2;
+  const RECT = [[0, 0], [FW, 0], [FW, 1], [0, 1]];
+  const sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+  const norm = a => { const l = Math.hypot(a[0], a[1]); return [a[0] / l, a[1] / l]; };
+  const angleBetween = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(norm(a), norm(b)))));
+  const EPS = 1e-6;
+  const onBorder = p => p[0] < EPS || p[0] > FW - EPS || p[1] < EPS || p[1] > 1 - EPS;
+  const isCorner = p => (p[0] < EPS || p[0] > FW - EPS) && (p[1] < EPS || p[1] > 1 - EPS);
+  /** the part of polygon P on the side of the line a-b where `keep` is */
+  function clip(P, a, b, keep) {
+    const d = sub2(b, a), sk = Math.sign(cross(d, sub2(keep, a)));
+    if (!sk) return null;
+    const side = p => sk * cross(d, sub2(p, a));
+    const out = [];
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], q = P[(i + 1) % P.length], sp = side(p), sq = side(q);
+      if (sp >= -EPS) out.push(p);
+      if ((sp > EPS && sq < -EPS) || (sp < -EPS && sq > EPS)) {
+        const t = sp / (sp - sq);
+        out.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
     }
-    return false;
+    // drop repeated points
+    const res = out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-9; });
+    return res.length >= 3 ? res : null;
   }
+  function area(P) { let s = 0; for (let i = 0; i < P.length; i++) s += cross(P[i], P[(i + 1) % P.length]); return Math.abs(s) / 2; }
+  function inPoly(P, x, y) {
+    let inside = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const [xi, yi] = P[i], [xj, yj] = P[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  /** where the ray from p along d leaves the flag */
+  function exitPoint(p, d) {
+    let t = Infinity;
+    if (d[0] > EPS) t = Math.min(t, (FW - p[0]) / d[0]); else if (d[0] < -EPS) t = Math.min(t, -p[0] / d[0]);
+    if (d[1] > EPS) t = Math.min(t, (1 - p[1]) / d[1]); else if (d[1] < -EPS) t = Math.min(t, -p[1] / d[1]);
+    return [Math.min(FW, Math.max(0, p[0] + t * d[0])), Math.min(1, Math.max(0, p[1] + t * d[1]))];
+  }
+  /** where the lines p + s d and q + t e meet, with s and t; null if parallel */
+  function meet(p, d, q, e) {
+    const den = cross(d, e);
+    if (Math.abs(den) < 1e-9) return null;
+    const w = sub2(q, p), s = cross(w, e) / den, t = cross(w, d) / den;
+    return { at: [p[0] + s * d[0], p[1] + s * d[1]], s, t };
+  }
+  /** no thin wedges: where a line meets the border it makes 20..160 degrees with it (the
+   *  flag's own corners aside); where two lines meet, inside or on the border, at least 30 */
+  function shapeOk(P) {
+    if (area(P) < MIN_AREA * FW) return false;
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], a = P[(i + P.length - 1) % P.length], b = P[(i + 1) % P.length];
+      if (isCorner(p)) continue;
+      const ang = angleBetween(sub2(a, p), sub2(b, p));
+      const alongBorder = sameBorder(a, p) || sameBorder(p, b);
+      if (alongBorder) { if (ang < MIN_BORDER_ANGLE || ang > Math.PI - MIN_BORDER_ANGLE + 1e-9 && ang < Math.PI - 1e-6) return false; }
+      else if (ang < MIN_APEX_ANGLE) return false;
+    }
+    return true;
+  }
+  /** a line meeting the border at p must not run along it */
+  function crossesBorderWell(p, d) {
+    if (isCorner(p)) return true;
+    const along = p[1] < EPS || p[1] > 1 - EPS ? [1, 0] : [0, 1];
+    const ang = angleBetween(d, along);
+    return Math.min(ang, Math.PI - ang) >= MIN_BORDER_ANGLE;
+  }
+
+  /* ---------------- where the neighbours' sides are read ---------------- */
+  // sample j of SAMPLES along a side, at depth d, sub-position k: [u, v] as shares of width and height
+  function sidePoint(side, j, d, k) {
+    const t = (j + (k + 0.5) / SUB) / SAMPLES;
+    return side === "top" ? [t, d] : side === "bottom" ? [t, 1 - d] : side === "left" ? [d, t] : [1 - d, t];
+  }
+  // fixed point sets, in flag coordinates: VOTE (one per sample, depth 0), READ (as profiles
+  // are read), RAST (pixel centres of the region raster)
+  const VOTE = [], READ = [], RAST = [];
+  for (const side of SIDES) for (let j = 0; j < SAMPLES; j++) { const [u, v] = sidePoint(side, j, DEPTHS[0], (SUB - 1) / 2); VOTE.push([u * FW, v]); }
+  for (const side of SIDES) for (const d of DEPTHS) for (let j = 0; j < SAMPLES; j++) for (let k = 0; k < SUB; k++) { const [u, v] = sidePoint(side, j, d, k); READ.push([u * FW, v]); }
+  for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) RAST.push([(x + 0.5) / RW * FW, (y + 0.5) / RH]);
+  const SIDE_INDEX = Object.fromEntries(SIDES.map((s, i) => [s, i]));
+  const W = Array.from({ length: SAMPLES }, (_, i) => {   // corners count less, as in core.sideScore
+    const pos = Math.min(i + 0.5, SAMPLES - i - 0.5) / SAMPLES;
+    return pos >= core.SCORE.corner ? 1 : core.SCORE.cornerWeight + (1 - core.SCORE.cornerWeight) * pos / core.SCORE.corner;
+  });
+  const WSUM = W.reduce((a, b) => a + b, 0);
+
+  /* ---------------- the Union Jack ---------------- */
   /** the Union Jack at (x, y) in a canton W x H (flag heights), as UJ colours */
   function ujAt(x, y, W, H) {
     const u = H / 30, cx = W / 2, cy = H / 2;
@@ -137,134 +227,6 @@ function MegaFlagFictional(core) {
     if (Math.abs(d) < 3 * u) return UJ.white;
     return UJ.blue;
   }
-  function slotAt(g, u, v) {
-    if (g.uj) {
-      const u0 = g.uj[1] === "l" ? 0 : 0.5, v0 = g.uj[0] === "t" ? 0 : 0.5;
-      if (u >= u0 && u < u0 + 0.5 && v >= v0 && v < v0 + 0.5) return ujAt((u - u0) * ASPECT, v - v0, 0.5 * ASPECT, 0.5);
-    }
-    for (let i = g.over.length - 1; i >= 0; i--) if (inLayer(g.over[i], u, v)) return g.over[i].s;
-    const t = g.dir === "h" ? v : u;
-    let k = 0;
-    while (k < g.cuts.length && t >= g.cuts[k]) k++;
-    return k;
-  }
-  const slotCount = g => g.cuts.length + 1 + g.over.length;
-  // where a side is read: sample j of SAMPLES, at depth d, sub-position k
-  function sidePoint(side, j, d, k) {
-    const t = (j + (k + 0.5) / SUB) / SAMPLES;
-    return side === "top" ? [t, d] : side === "bottom" ? [t, 1 - d] : side === "left" ? [d, t] : [1 - d, t];
-  }
-
-  /* ---------------- description length ---------------- */
-  const isCanon = p => CANON.some(c => Math.abs(c - p) < 1e-9);
-  /** stripes: the cheaper of a line per boundary, or a field with each other stripe
-   *  painted on it (a half-plane at a border, a band inside) */
-  function stripeLines(seq) {
-    let best = seq.length - 1;
-    for (const bg of new Set(seq)) {
-      let p = 0;
-      seq.forEach((c, i) => { if (c !== bg) p += i === 0 || i === seq.length - 1 ? 1 : 1.25; });
-      best = Math.min(best, p);
-    }
-    return best;
-  }
-  function lines(g, col) {
-    let n = stripeLines(col.slice(0, g.cuts.length + 1));
-    for (const L of g.over) n += LINES[L.t];
-    if (g.uj) n += 1;
-    return n;
-  }
-  function positionCost(g) {
-    let n = 0;
-    for (const c of g.cuts) if (!isCanon(c)) n++;
-    for (const L of g.over) if (L.t === "rect" || L.t === "cross")
-      for (const p of [L.x0, L.x1, L.y0, L.y1]) if (p > 0 && p < 1 && !isCanon(p)) n++;
-    return 0.1 * n;
-  }
-  function descriptionLength(g, col, posCost = positionCost(g)) {
-    return lines(g, col) + 0.15 * (new Set(col).size - 1) + posCost;
-  }
-
-  /* ---------------- layouts ---------------- */
-  /** positions for lines across one axis: simple fractions, and the neighbours' colour
-   *  changes (snapped to a simple fraction when close) */
-  // Busy neighbours (signal flags, ornate borders) change colour many times along a side:
-  // only the changes seen most often become positions, which keeps the layouts few
-  const MAX_EXTRA = 5;
-  function positions(changes) {
-    const extra = [];                       // [position, how many changes at it]
-    for (const p of changes) {
-      if (p < 0.08 || p > 0.92 || CANON.some(q => Math.abs(q - p) < SNAP)) continue;
-      const e = extra.find(([q]) => Math.abs(q - p) < SNAP);
-      if (e) e[1]++; else extra.push([p, 1]);
-    }
-    extra.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-    return CANON.concat(extra.slice(0, MAX_EXTRA).map(([p]) => p)).sort((a, b) => a - b);
-  }
-  /** sets of up to maxCuts positions with every stripe at least minW wide */
-  function cutSets(P, minW, maxCuts) {
-    const out = [[]];
-    const rec = (start, cur) => {
-      for (let i = start; i < P.length; i++) {
-        const p = P[i], prev = cur.length ? cur[cur.length - 1] : 0;
-        if (p - prev < minW - 1e-9 || 1 - p < minW - 1e-9) continue;
-        const next = cur.concat(p);
-        out.push(next);
-        if (next.length < maxCuts) rec(i + 1, next);
-      }
-    };
-    rec(0, []);
-    return out;
-  }
-  function layouts(X, Y, ujCorners) {
-    const out = [];
-    const hSets = cutSets(Y, MIN_BAND, 4), vSets = cutSets(X, MIN_BAND / ASPECT, 4);
-    const hBases = hSets.filter(c => c.length <= 2);
-    for (const cuts of hSets) out.push({ dir: "h", cuts, over: [] });
-    for (const cuts of vSets) if (cuts.length) out.push({ dir: "v", cuts, over: [] });
-    const over = (base, ...layers) => {
-      const s0 = base.cuts.length + 1;
-      return { dir: base.dir, cuts: base.cuts, over: layers.map((L, i) => ({ ...L, s: s0 + i })) };
-    };
-    const plain = { dir: "h", cuts: [] };
-    // cross (centred or Nordic): arms equally thick
-    const vBands = [], hBands = [];
-    for (const a of X) for (const b of X) if (b > a && a >= 0.15 && b <= 0.85) { const w = (b - a) * ASPECT; if (w >= MIN_BAND && w <= 0.35) vBands.push([a, b, w]); }
-    for (const a of Y) for (const b of Y) if (b > a && a >= 0.15 && b <= 0.85) { const w = b - a; if (w >= MIN_BAND && w <= 0.35) hBands.push([a, b, w]); }
-    for (const [x0, x1, wv] of vBands) for (const [y0, y1, wh] of hBands)
-      if (Math.abs(wv - wh) <= 0.04) out.push(over(plain, { t: "cross", x0, x1, y0, y1 }));
-    // canton, its lower (or upper) edge on a stripe boundary
-    for (const corner of ["tl", "tr", "bl", "br"]) {
-      const left = corner[1] === "l", top = corner[0] === "t";
-      for (const x of X) {
-        if (left ? x < 0.25 || x > 0.55 : x < 0.45 || x > 0.75) continue;
-        for (const y of Y) {
-          if (top ? y < 0.3 || y > 0.65 : y < 0.35 || y > 0.7) continue;
-          const rect = { t: "rect", x0: left ? 0 : x, x1: left ? x : 1, y0: top ? 0 : y, y1: top ? y : 1 };
-          for (const base of hBases) if (!base.length || base.includes(y)) out.push(over({ dir: "h", cuts: base }, rect));
-        }
-      }
-    }
-    // triangle on the hoist or the fly
-    for (const side of ["left", "right"]) for (const d of [1 / 3, 0.4, 0.5])
-      for (const cuts of hBases) out.push(over({ dir: "h", cuts }, { t: "tri", side, d }));
-    // diagonals
-    for (const dir of ["/", "\\"]) {
-      out.push(over(plain, { t: "half", dir }));
-      for (const w of [0.15, 0.25]) {
-        out.push(over(plain, { t: "diag", dir, w }));
-        out.push(over(plain, { t: "half", dir }, { t: "diag", dir, w }));
-      }
-    }
-    for (const w of [0.15, 0.25]) out.push(over(plain, { t: "saltire", w }));
-    // Union Jack canton, where a neighbour shows one
-    for (const corner of ujCorners) {
-      for (const cuts of hBases) out.push({ dir: "h", cuts, over: [], uj: corner });
-      for (const cuts of cutSets(X, MIN_BAND / ASPECT, 2)) if (cuts.length) out.push({ dir: "v", cuts, over: [], uj: corner });
-    }
-    return out;
-  }
-
   /* ---------------- the Union Jack in a neighbour's side ---------------- */
   function full(runs) {
     const r = runs.map(x => x.slice());
@@ -283,84 +245,256 @@ function MegaFlagFictional(core) {
     return null;
   }
 
-  /* ---------------- scoring ---------------- */
-  /** the side readings of a coloured design: {side: [depth 0, depth 1]} */
-  /** what a layout shows where it is read, cached: {n slots, vote: {side: slot at each
-   *  sample}, read: {side: [slots at every sub-sample, per depth]}, adj (touching slots),
-   *  hidden (a layer that barely shows), posCost} */
-  const geomCache = new Map();
-  function geomInfo(g) {
-    const key = JSON.stringify(g);
-    let I = geomCache.get(key);
-    if (I) return I;
-    if (geomCache.size > 30000) geomCache.clear();
-    const n = slotCount(g), vote = {}, read = {};
-    for (const side of SIDES) {
-      vote[side] = Int8Array.from({ length: SAMPLES }, (_, j) => { const [u, v] = sidePoint(side, j, DEPTHS[0], (SUB - 1) / 2); return slotAt(g, u, v); });
-      read[side] = DEPTHS.map(d => {
-        const a = new Int8Array(SAMPLES * SUB);
-        for (let j = 0; j < SAMPLES; j++) for (let k = 0; k < SUB; k++) { const [u, v] = sidePoint(side, j, d, k); a[j * SUB + k] = slotAt(g, u, v); }
-        return a;
-      });
-    }
-    // touching slots and their areas, on a coarse raster
-    const area = new Int32Array(n), adj = Array.from({ length: n }, () => new Uint8Array(n)), R = new Int8Array(RW * RH);
-    for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
-      const s = slotAt(g, (x + 0.5) / RW, (y + 0.5) / RH);
-      R[y * RW + x] = s;
-      if (s >= 0) area[s]++;
-    }
-    for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
-      const a = R[y * RW + x];
-      for (const b of [x + 1 < RW ? R[y * RW + x + 1] : -9, y + 1 < RH ? R[(y + 1) * RW + x] : -9])
-        if (a >= 0 && b >= 0 && a !== b) adj[a][b] = adj[b][a] = 1;
-    }
-    let hidden = false;
-    for (let s = 0; s < n; s++) if (area[s] < 0.02 * RW * RH && !SIDES.some(side => vote[side].includes(s))) hidden = true;
-    I = { n, vote, read, adj, hidden, posCost: positionCost(g) };
-    geomCache.set(key, I);
-    return I;
+  const ujCornerAt = corner => [corner[1] === "l" ? 0 : FW / 2, corner[0] === "t" ? 0 : 0.5];
+  function ujValue(corner, x, y) {
+    const [x0, y0] = ujCornerAt(corner);
+    return x >= x0 && x < x0 + FW / 2 && y >= y0 && y < y0 + 0.5 ? ujAt(x - x0, y - y0, FW / 2, 0.5) : 0;
   }
-  /** the side readings of a coloured design: {side: [depth 0, depth 1]} */
-  function profilesOf(g, col, ujCol, C) {
-    const I = geomInfo(g), rgbOf = s => C[s >= 0 ? col[s] : ujCol[-s - 1]].rgb;
-    const out = {};
-    for (const side of SIDES) out[side] = I.read[side].map(slots => {
-      const rgb = new Uint8Array(SAMPLES * 3);
-      for (let j = 0; j < SAMPLES; j++) {
-        let r = 0, gg = 0, b = 0;
-        for (let k = 0; k < SUB; k++) { const c = rgbOf(slots[j * SUB + k]); r += c[0]; gg += c[1]; b += c[2]; }
-        rgb[3 * j] = Math.round(r / SUB); rgb[3 * j + 1] = Math.round(gg / SUB); rgb[3 * j + 2] = Math.round(b / SUB);
+
+  /* ---------------- designs ---------------- */
+  // a design g = {layers: [{poly, kind} | {uj: corner}]} over a background; the slot of a
+  // point is 0 for the background, i + 1 for layer i, or a UJ colour on a Union Jack
+  function slotAt(g, u, v) {
+    const x = u * FW, y = v;
+    for (let i = g.layers.length - 1; i >= 0; i--) {
+      const L = g.layers[i];
+      if (L.uj) { const s = ujValue(L.uj, x, y); if (s) return s; }
+      else if (inPoly(L.poly, x, y)) return i + 1;
+    }
+    return 0;
+  }
+  // a shape and where it shows among the fixed points
+  let primId = 0;
+  function makePrim(kind, poly, lines, dev) {
+    const mem = pts => Uint8Array.from(pts, ([x, y]) => inPoly(poly, x, y) ? 1 : 0);
+    const segs = poly.map((p, i) => [p, poly[(i + 1) % poly.length]]).filter(([a, b]) => !sameBorder(a, b));
+    return { id: primId++, kind, poly, lines, dev, segs, mem: { vote: mem(VOTE), read: mem(READ), rast: mem(RAST) } };
+  }
+  const sameBorder = (a, b) => (Math.abs(a[0] - b[0]) < EPS && (a[0] < EPS || a[0] > FW - EPS)) || (Math.abs(a[1] - b[1]) < EPS && (a[1] < EPS || a[1] > 1 - EPS));
+  /** do two shapes' lines cross at a shallow angle (a line ending on another is fine) */
+  function badCrossing(P, Q) {
+    for (const [a, b] of P.segs) for (const [c, d] of Q.segs) {
+      const m = meet(a, sub2(b, a), c, sub2(d, c));
+      if (!m || m.s <= 0.02 || m.s >= 0.98 || m.t <= 0.02 || m.t >= 0.98) continue;
+      const ang = angleBetween(sub2(b, a), sub2(d, c));
+      if (Math.min(ang, Math.PI - ang) < MIN_CROSS) return true;
+    }
+    return false;
+  }
+  const ujPrims = new Map();
+  function ujPrim(corner) {
+    if (!ujPrims.has(corner)) {
+      const mem = pts => Int8Array.from(pts, ([x, y]) => ujValue(corner, x, y));
+      ujPrims.set(corner, { id: "uj" + corner, kind: "uj", uj: corner, lines: 1, dev: 0, segs: [], mem: { vote: mem(VOTE), read: mem(READ), rast: mem(RAST) } });
+    }
+    return ujPrims.get(corner);
+  }
+  /** slots at a point set after painting prim on top of `base`, as layer i */
+  function paint(base, prim, i, which) {
+    const out = Int8Array.from(base), m = prim.mem[which];
+    for (let t = 0; t < out.length; t++) if (m[t]) out[t] = prim.uj ? m[t] : i + 1;
+    return out;
+  }
+  function slotsOf(prims, which) {
+    let a = new Int8Array(which === "vote" ? VOTE.length : which === "read" ? READ.length : RAST.length);
+    prims.forEach((p, i) => { a = paint(a, p, i, which); });
+    return a;
+  }
+  const designOf = prims => ({ layers: prims.map(p => p.uj ? { uj: p.uj } : { poly: p.poly, kind: p.kind }) });
+  const linesOf = prims => prims.reduce((t, p) => t + p.lines, 0);
+
+  /* ---------------- where lines come in ---------------- */
+  /** the slope (along the side per unit of depth) at which the boundary at `pos` along side
+   *  `nside` of a neighbour's grid runs into it; null if it cannot be followed. A grid cell is
+   *  1/24 of the height both ways, so the slope in cells is the slope in the flag. */
+  function traceSlope(grid, nside, pos) {
+    const H = grid.length, Wd = grid[0].length, horiz = nside === "top" || nside === "bottom";
+    const len = horiz ? Wd : H, deep = horiz ? H : Wd;
+    const cell = (k, i) => nside === "top" ? grid[k][i] : nside === "bottom" ? grid[H - 1 - k][i] : nside === "left" ? grid[i][k] : grid[i][Wd - 1 - k];
+    let x = pos * len;
+    const pts = [];
+    for (let k = 0; k < Math.min(TRACE, deep); k++) {
+      let best = null;
+      for (let c = 0; c + 1 < len; c++) {
+        const a = cell(k, c), b = cell(k, c + 1);
+        if (a === b || a === "." || b === ".") continue;
+        const p = c + 1;
+        if (Math.abs(p - x) <= 1.6 && (best == null || Math.abs(p - x) < Math.abs(best - x))) best = p;
       }
-      return core.profileFromRGB(rgb);
-    });
+      if (best == null) break;
+      pts.push([k + 0.5, best]);
+      x = best;
+    }
+    if (pts.length < 3) return null;
+    const mk = pts.reduce((t, p) => t + p[0], 0) / pts.length, mp = pts.reduce((t, p) => t + p[1], 0) / pts.length;
+    let num = 0, den = 0;
+    for (const [k, p] of pts) { num += (k - mk) * (p - mp); den += (k - mk) ** 2; }
+    return num / den;
+  }
+  // the boundary continued straight into the gap, from its side s (the neighbour's side OPP[s])
+  const dirFor = (s, m) => norm(s === "top" ? [-m, 1] : s === "bottom" ? [-m, -1] : s === "left" ? [1, -m] : [-1, -m]);
+  const pointOn = (s, t) => s === "top" ? [t * FW, 0] : s === "bottom" ? [t * FW, 1] : s === "left" ? [0, t] : [FW, t];
+  // position around the border, clockwise from the top left corner: 0..5
+  function perim(p) {
+    if (p[1] < EPS && p[0] < FW - EPS) return p[0];
+    if (p[0] > FW - EPS && p[1] < 1 - EPS) return FW + p[1];
+    if (p[1] > 1 - EPS && p[0] > EPS) return FW + 1 + (FW - p[0]);
+    return 2 * FW + 1 + (1 - p[1]);
+  }
+  function atPerim(t) {
+    t = ((t % 5) + 5) % 5;
+    if (t < FW) return [t, 0];
+    if (t < FW + 1) return [FW, t - FW];
+    if (t < 2 * FW + 1) return [FW - (t - FW - 1), 1];
+    return [0, 1 - (t - 2 * FW - 1)];
+  }
+  /** entry points: colour changes along the fixed sides, with the direction they come in at,
+   *  and corners between two fixed sides of different colours */
+  function entriesOf(fixed) {
+    const out = [];
+    for (const s of SIDES) {
+      if (!fixed[s]) continue;
+      const p = fixed[s].prof[0];
+      for (const c of p.cuts || []) {
+        const pos = (c + 0.5) / SAMPLES;
+        if (pos < 0.05 || pos > 0.95) continue;
+        const a = Math.max(0, Math.round(c - 1.5)), b = Math.min(p.n - 1, Math.round(c + 1.5));
+        const strength = Math.hypot(p.lab[3 * a] - p.lab[3 * b], p.lab[3 * a + 1] - p.lab[3 * b + 1], p.lab[3 * a + 2] - p.lab[3 * b + 2]);
+        const m = fixed[s].grid ? traceSlope(fixed[s].grid, OPP[s], pos) : null;
+        // a boundary running almost along the side gives no usable direction
+        out.push({ p: pointOn(s, pos), dir: m == null || Math.abs(m) > 2.75 ? null : dirFor(s, m), strength });
+      }
+    }
+    // corners between two fixed sides that show different colours there
+    const labAt = (s, j) => { const p = fixed[s].prof[0]; return [p.lab[3 * j], p.lab[3 * j + 1], p.lab[3 * j + 2]]; };
+    for (const [s1, j1, s2, j2, pt] of [["top", 1, "left", 1, [0, 0]], ["top", SAMPLES - 2, "right", 1, [FW, 0]],
+                                         ["bottom", 1, "left", SAMPLES - 2, [0, 1]], ["bottom", SAMPLES - 2, "right", SAMPLES - 2, [FW, 1]]]) {
+      if (!fixed[s1] || !fixed[s2]) continue;
+      const d = dist(labAt(s1, j1), labAt(s2, j2));
+      if (d >= MIN_CONTRAST) out.push({ p: pt, dir: null, strength: d, corner: true });
+    }
+    return out.sort((a, b) => b.strength - a.strength).slice(0, MAX_ENTRIES);
+  }
+
+  /* ---------------- shapes from the entry points ---------------- */
+  function shapes(E, ujCorners) {
+    const out = [], seen = new Set();
+    const add = (kind, poly, lines, dev) => {
+      if (!poly || !shapeOk(poly)) return;
+      const key = poly.map(p => p[0].toFixed(3) + "," + p[1].toFixed(3)).sort().join(";");
+      if (seen.has(key)) return;
+      seen.add(key);
+      const inner = poly.some(p => !onBorder(p));
+      out.push(makePrim(kind === "wedge" ? (inner ? "triangle" : "band") : kind, poly, lines, dev));
+    };
+    // one line from a to b across the flag, both sides of it
+    const split = (a, b, dev) => {
+      if (sameBorder(a, b) || !crossesBorderWell(a, sub2(b, a)) || !crossesBorderWell(b, sub2(a, b))) return;
+      const d = sub2(b, a), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      for (const sg of [1, -1]) add("split", clip(RECT, a, b, [mid[0] - sg * d[1] * 0.01, mid[1] + sg * d[0] * 0.01]), 1, dev);
+    };
+    // how far a line from e turns away from the boundary coming in there; from a corner or a
+    // point with no direction, how far it is from level, upright or the flag's diagonal
+    const NATURAL = [[1, 0], [0, 1], norm([FW, 1]), norm([FW, -1])];
+    const devOf = (e, towards) => {
+      const d = sub2(towards, e.p);
+      if (e.dir) return angleBetween(e.dir, d);
+      return Math.min(...NATURAL.map(n => { const a = angleBetween(n, d); return Math.min(a, Math.PI - a); }));
+    };
+    // an entry point carried straight across
+    for (const e of E) if (e.dir) split(e.p, exitPoint(e.p, e.dir), 0);
+    // two entry points joined
+    for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
+      const a = E[i].p, b = E[j].p, di = devOf(E[i], b), dj = devOf(E[j], a);
+      if (di <= MAX_DEV && dj <= MAX_DEV) split(a, b, di + dj);
+    }
+    // the border between two neighbouring entry points, closed by two lines
+    const S = E.slice().sort((a, b) => perim(a.p) - perim(b.p));
+    if (S.length >= 2) for (let k = 0; k < S.length; k++) {
+      const i = S[k], j = S[(k + 1) % S.length];
+      const span = ((perim(j.p) - perim(i.p)) % 5 + 5) % 5;
+      if (span < 0.05) continue;
+      const arcMid = atPerim(perim(i.p) + span / 2);
+      // nudged inside, so that `keep` is never on a line through a corner
+      const keep = [arcMid[0] + (arcMid[0] < EPS ? 0.01 : arcMid[0] > FW - EPS ? -0.01 : 0), arcMid[1] + (arcMid[1] < EPS ? 0.01 : arcMid[1] > 1 - EPS ? -0.01 : 0)];
+      const closeBy = (pi, qi, pj, qj, lines, dev) => {
+        const P1 = clip(RECT, pi, qi, keep);
+        add("wedge", P1 && clip(P1, pj, qj, keep), lines, dev);
+      };
+      if (i.dir && j.dir) {
+        const par = Math.min(angleBetween(i.dir, j.dir), Math.PI - angleBetween(i.dir, j.dir)) < 5 * Math.PI / 180;
+        closeBy(i.p, [i.p[0] + i.dir[0], i.p[1] + i.dir[1]], j.p, [j.p[0] + j.dir[0], j.p[1] + j.dir[1]], par ? 1.25 : 2, 0);
+      }
+      // apexes: the centre, the other entry points, and the base angles of 30, 45 and 60 degrees
+      const apexes = [[FW / 2, 0.5], ...E.filter(e => e !== i && e !== j).map(e => e.p)];
+      if (sameBorder(i.p, j.p)) {
+        const base = sub2(j.p, i.p), len = Math.hypot(base[0], base[1]), mid = [(i.p[0] + j.p[0]) / 2, (i.p[1] + j.p[1]) / 2];
+        let n = norm([-base[1], base[0]]);
+        if (dot(n, sub2([FW / 2, 0.5], mid)) < 0) n = [-n[0], -n[1]];
+        for (const deg of [30, 45, 60]) {
+          const h = len / 2 * Math.tan(deg * Math.PI / 180), X = [mid[0] + n[0] * h, mid[1] + n[1] * h];
+          if (X[0] > 0.02 && X[0] < FW - 0.02 && X[1] > 0.02 && X[1] < 0.98) apexes.push(X);
+        }
+      }
+      for (const X of apexes) {
+        const di = devOf(i, X), dj = devOf(j, X);
+        if (di > MAX_DEV || dj > MAX_DEV) continue;
+        if (Math.hypot(X[0] - i.p[0], X[1] - i.p[1]) < 0.05 || Math.hypot(X[0] - j.p[0], X[1] - j.p[1]) < 0.05) continue;
+        closeBy(i.p, X, j.p, X, 2, di + dj);
+      }
+    }
+    for (const c of ujCorners) out.push(ujPrim(c));
     return out;
   }
 
+  /* ---------------- scoring ---------------- */
+  /** the side readings of a coloured design: {side: [depth 0, depth 1]} */
+  function profilesOf(prims, col, ujCol, C) {
+    const slots = slotsOf(prims, "read"), rgbOf = s => C[s >= 0 ? col[s] : ujCol[-s - 1]].rgb, out = {};
+    SIDES.forEach((side, si) => {
+      out[side] = DEPTHS.map((_, di) => {
+        const rgb = new Uint8Array(SAMPLES * 3), base = (si * DEPTHS.length + di) * SAMPLES * SUB;
+        for (let j = 0; j < SAMPLES; j++) {
+          let r = 0, g = 0, b = 0;
+          for (let k = 0; k < SUB; k++) { const c = rgbOf(slots[base + j * SUB + k]); r += c[0]; g += c[1]; b += c[2]; }
+          rgb[3 * j] = Math.round(r / SUB); rgb[3 * j + 1] = Math.round(g / SUB); rgb[3 * j + 2] = Math.round(b / SUB);
+        }
+        return core.profileFromRGB(rgb);
+      });
+    });
+    return out;
+  }
+  /** a made-up flag's colour grid (24 x 36, one letter per colour), to trace its lines like a real flag's */
+  function gridOfDesign(c) {
+    const g = designOf(c.prims), rows = [];
+    for (let r = 0; r < 24; r++) {
+      let row = "";
+      for (let k = 0; k < 36; k++) { const s = slotAt(g, (k + 0.5) / 36, (r + 0.5) / 24); row += String.fromCharCode(97 + (s >= 0 ? c.col[s] : c.ujCol[-s - 1])); }
+      rows.push(row);
+    }
+    return rows;
+  }
+
   /**
-   * Candidate designs for one gap. fixed: {side: neighbour readings [depth 0, depth 1]} (the
-   * neighbours' sides that touch it); C: the colours; open: sides facing other gaps;
-   * ujCorners: corners where a Union Jack canton may go; J, lambda: the costs.
-   * Returns [{g, col, ujCol, prof, own, joins, cost}] sorted by cost (own = lambda * L,
+   * Candidate designs for one gap. fixed: {side: {prof: neighbour readings [depth 0, depth 1],
+   * grid: the neighbour's colour grid}} for the neighbours' sides that touch it; C: the
+   * colours; open: sides facing other gaps; ujCorners: corners where a Union Jack canton may
+   * go; J, lambda: the costs.
+   * Returns [{prims, col, ujCol, prof, own, joins, cost}] sorted by cost (own = lambda * L,
    * joins = cost of the joins with the fixed sides).
    */
   function candidates(fixed, C, open, ujCorners, J, lambda) {
     const sides = SIDES.filter(s => fixed[s]);
-    const W = Array.from({ length: SAMPLES }, (_, i) => {   // corners count less, as in core.sideScore
-      const pos = Math.min(i + 0.5, SAMPLES - i - 0.5) / SAMPLES;
-      return pos >= core.SCORE.corner ? 1 : core.SCORE.cornerWeight + (1 - core.SCORE.cornerWeight) * pos / core.SCORE.corner;
-    });
-    const Wsum = W.reduce((a, b) => a + b, 0);
-    // cost of colour c at sample j of side s: 1 - similarity to the neighbour's colour there
+    // cost of colour c at vote point t: 1 - similarity to the neighbour's colour there
     const near2 = core.SCORE.near ** 2, kL = core.SCORE.lightness;
-    const miss = {};
+    const miss = new Array(VOTE.length).fill(null);
     for (const s of sides) {
-      const p = fixed[s][0];
-      miss[s] = Array.from({ length: SAMPLES }, (_, j) => {
-        if (p.alpha && !p.alpha[j]) return C.map(() => 0);
+      const p = fixed[s].prof[0], si = SIDE_INDEX[s];
+      for (let j = 0; j < SAMPLES; j++) {
+        if (p.alpha && !p.alpha[j]) { miss[si * SAMPLES + j] = new Float64Array(C.length); continue; }
         const q = [p.lab[3 * j], p.lab[3 * j + 1], p.lab[3 * j + 2]];
-        return C.map(c => 1 - 1 / (1 + dist(c.lab, q, kL) ** 2 / near2));
-      });
+        miss[si * SAMPLES + j] = Float64Array.from(C, c => W[j] * (1 - 1 / (1 + dist(c.lab, q, kL) ** 2 / near2)));
+      }
     }
     const contrast = C.map(a => C.map(b => dist(a.lab, b.lab) >= MIN_CONTRAST));
     // the Union Jack's colours: the neighbours' shades of them
@@ -374,43 +508,86 @@ function MegaFlagFictional(core) {
       });
       if (ujCol.includes(-1)) { ujCol = null; ujCorners = []; }
     }
-    // changes of colour along the neighbours' sides: positions for lines
-    const changes = axis => sides.filter(s => (axis === "x") === (s === "top" || s === "bottom"))
-      .flatMap(s => (fixed[s][0].cuts || []).map(c => (c + 0.5) / SAMPLES));
-    const X = positions(changes("x")), Y = positions(changes("y"));
+    const prims = shapes(entriesOf(fixed), ujCorners);
 
-    const pre = [];
-    for (const g of layouts(X, Y, ujCorners)) {
-      const I = geomInfo(g);
-      if (I.hidden) continue;
-      const n = I.n, adj = I.adj;
-      // votes for the colour of every slot; samples on the Union Jack have their own colours
-      const vote = sides.map(() => Array.from({ length: n }, () => new Float64Array(C.length)));
-      const fixedMiss = new Float64Array(sides.length);
-      const hits = new Int32Array(n);
-      sides.forEach((s, si) => {
+    // votes of the fixed sides for the colour of each slot
+    function votes(vote, n) {
+      const V = new Float64Array(n * C.length), hits = new Int32Array(n), fixedMiss = new Float64Array(SIDES.length);
+      for (const s of sides) {
+        const si = SIDE_INDEX[s];
         for (let j = 0; j < SAMPLES; j++) {
-          const slot = I.vote[s][j];
-          if (slot < 0) { fixedMiss[si] += W[j] * miss[s][j][ujCol[-slot - 1]]; continue; }
+          const t = si * SAMPLES + j, slot = vote[t], m = miss[t];
+          if (slot < 0) { fixedMiss[si] += m[ujCol[-slot - 1]]; continue; }
           hits[slot]++;
-          for (let c = 0; c < C.length; c++) vote[si][slot][c] += W[j] * miss[s][j][c];
+          for (let c = 0; c < C.length; c++) V[slot * C.length + c] += m[c];
         }
-      });
-      // colourings: slots on a fixed side take one of the colours they show best; the others any colour
-      const total = Array.from({ length: n }, (_, s) => C.map((_, c) => vote.reduce((t, vs) => t + vs[s][c], 0)));
-      const order = [...Array(n).keys()].sort((a, b) => hits[b] - hits[a]);
-      const opts = order.map(s => hits[s] ? [...C.keys()].sort((a, b) => total[s][a] - total[s][b]).slice(0, 3) : [...C.keys()]);
-      const col = new Array(n), found = [];
+      }
+      return { V, hits, fixedMiss };
+    }
+    // cost of the joins with colours col (slot -> colour)
+    function joinCost(vote, col, fixedMiss) {
+      let joins = 0;
+      for (const s of sides) {
+        const si = SIDE_INDEX[s];
+        let m = fixedMiss[si];
+        for (let j = 0; j < SAMPLES; j++) { const slot = vote[si * SAMPLES + j]; if (slot >= 0) m += miss[si * SAMPLES + j][col[slot]]; }
+        joins += J(1 - m / WSUM);
+      }
+      return joins;
+    }
+    const ownOf = (st, nColours) => lambda * (st.lines + 0.15 * Math.max(0, nColours - 1)) + DEV_COST * st.dev;
+    // quick estimate: every slot in the colour it shows best on the fixed sides
+    function estimate(st) {
+      const n = st.prims.length + 1, { V, hits, fixedMiss } = votes(st.vote, n), col = new Array(n).fill(0), used = new Set();
+      for (let s = 0; s < n; s++) if (hits[s]) {
+        let b = 0;
+        for (let c = 1; c < C.length; c++) if (V[s * C.length + c] < V[s * C.length + b]) b = c;
+        col[s] = b; used.add(b);
+      }
+      return ownOf(st, used.size) + joinCost(st.vote, col, fixedMiss);
+    }
+    // regions on the raster: no hidden layer, no sliver; then the best colourings
+    function colourings(st) {
+      const n = st.prims.length + 1, R = slotsOf(st.prims, "rast"), N = RW * RH;
+      const label = new Int32Array(N).fill(-1), adj = Array.from({ length: n }, () => new Uint8Array(n)), area = new Int32Array(n);
+      for (let p = 0; p < N; p++) if (R[p] >= 0) area[R[p]]++;
+      for (let s = 1; s < n; s++) if (!st.prims[s - 1].uj && area[s] === 0) return [];       // a layer that does not show
+      // connected regions: big and thick enough
+      let L = 0;
+      for (let p0 = 0; p0 < N; p0++) {
+        if (label[p0] >= 0) continue;
+        const s0 = R[p0], stack = [p0];
+        label[p0] = L;
+        let a = 0, per = 0;
+        while (stack.length) {
+          const p = stack.pop(), x = p % RW, y = (p - x) / RW;
+          a++;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const qx = x + dx, qy = y + dy;
+            if (qx < 0 || qy < 0 || qx >= RW || qy >= RH) { per++; continue; }
+            const q = qy * RW + qx;
+            if (R[q] !== s0) { per++; if (s0 >= 0 && R[q] >= 0) adj[s0][R[q]] = 1; continue; }
+            if (label[q] < 0) { label[q] = L; stack.push(q); }
+          }
+        }
+        L++;
+        if (s0 >= 0 && (a < MIN_AREA * N || 2 * a / per < MIN_THICK * RH)) return [];
+      }
+      const { V, hits, fixedMiss } = votes(st.vote, n);
+      const present = [...Array(n).keys()].filter(s => area[s] > 0 || hits[s] > 0);
+      const order = present.sort((a, b) => hits[b] - hits[a]);
+      const opts = order.map(s => hits[s] ? [...C.keys()].sort((a, b) => V[s * C.length + a] - V[s * C.length + b]).slice(0, 3) : [...C.keys()]);
+      const free = order.some(s => !hits[s]);
+      const col = new Array(n).fill(0), found = [];
       let leaves = 0;
       const rec = k => {
-        if (leaves > 60) return;
-        if (k === n) {
+        if (leaves > 80) return;
+        if (k === order.length) {
           leaves++;
-          if (new Set(col).size > MAX_COLOURS) return;
-          let joins = 0;
-          sides.forEach((s, si) => { let m = fixedMiss[si]; for (let t = 0; t < n; t++) m += vote[si][t][col[t]]; joins += J(1 - m / Wsum); });
-          const own = lambda * descriptionLength(g, col, I.posCost);
-          found.push({ col: col.slice(), own, cost: own + joins });
+          const nCol = new Set(order.map(s => col[s])).size;
+          if (nCol > MAX_COLOURS) return;
+          const own = ownOf(st, nCol);
+          found.push({ prims: st.prims, col: col.slice(), ujCol, own, cost: own + joinCost(st.vote, col, fixedMiss) });
           return;
         }
         const s = order[k];
@@ -421,28 +598,53 @@ function MegaFlagFictional(core) {
           col[s] = c;
           rec(k + 1);
         }
-        col[s] = undefined;
       };
       rec(0);
-      found.sort((a, b) => a.cost - b.cost);
-      for (const f of found.slice(0, 3)) pre.push({ g, ...f });
+      return found.sort((a, b) => a.cost - b.cost).slice(0, free ? Math.max(3, Math.min(6, C.length)) : 3);
     }
-    pre.sort((a, b) => a.cost - b.cost);
+
+    // beam search over stacks of shapes
+    const pool = [];
+    const plain = { prims: [], vote: new Int8Array(VOTE.length), lines: 0, dev: 0 };
+    pool.push(...colourings(plain));
+    let beam = [plain];
+    for (let depth = 0; depth < MAX_LAYERS && beam.length; depth++) {
+      const next = [], seenKeys = new Set();
+      for (const st of beam) for (const p of prims) {
+        if (st.prims.includes(p) || (p.uj && st.prims.some(q => q.uj)) || st.prims.some(q => badCrossing(p, q))) continue;
+        const key = st.prims.map(q => q.id).concat(p.id).sort().join(",");
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const s2 = { prims: st.prims.concat(p), vote: paint(st.vote, p, st.prims.length, "vote"), lines: st.lines + p.lines, dev: st.dev + p.dev };
+        s2.est = estimate(s2);
+        next.push(s2);
+      }
+      next.sort((a, b) => a.est - b.est);
+      beam = [];
+      for (let k = 0; k < next.length && beam.length < BEAM && k < 6 * BEAM; k++) {
+        const cs = colourings(next[k]);
+        if (cs.length) { beam.push(next[k]); pool.push(...cs); }
+      }
+    }
+    pool.sort((a, b) => a.cost - b.cost);
     // scored exactly, as real flags are
-    const out = pre.slice(0, PRESCORE).map(p => {
-      const prof = profilesOf(p.g, p.col, ujCol, C);
+    const out = pool.slice(0, PRESCORE).map(c => {
+      const prof = profilesOf(c.prims, c.col, c.ujCol, C);
       let joins = 0;
-      for (const s of sides) joins += J(core.sideScore(prof[s], fixed[s]).score);
-      return { g: p.g, col: p.col, ujCol, prof, own: p.own, joins, cost: p.own + joins };
+      for (const s of sides) joins += J(core.sideScore(prof[s], fixed[s].prof).score);
+      return { ...c, prof, joins, cost: c.own + joins };
     }).sort((a, b) => a.cost - b.cost);
     if (!open.length) return out.slice(0, KEEP);
     // keep variety on the sides facing other gaps, for the joint choice
-    const sig = c => open.map(s => [0.1, 0.3, 0.5, 0.7, 0.9].map(t => {
-      const [u, v] = sidePoint(s, Math.floor(t * SAMPLES), DEPTHS[0], 0), sl = slotAt(c.g, u, v);
-      return sl >= 0 ? c.col[sl] : "u" + sl;
-    }).join()).join("|");
-    const seen = new Set(), kept = [], rest = [];
-    for (const c of out) { const k = sig(c); if (seen.has(k)) rest.push(c); else { seen.add(k); kept.push(c); } }
+    const sig = c => {
+      const g = designOf(c.prims);
+      return open.map(s => [0.1, 0.3, 0.5, 0.7, 0.9].map(t => {
+        const [u, v] = sidePoint(s, Math.floor(t * SAMPLES), DEPTHS[0], 0), sl = slotAt(g, u, v);
+        return sl >= 0 ? c.col[sl] : "u" + sl;
+      }).join()).join("|");
+    };
+    const seenSig = new Set(), kept = [], rest = [];
+    for (const c of out) { const k = sig(c); if (seenSig.has(k)) rest.push(c); else { seenSig.add(k); kept.push(c); } }
     return kept.concat(rest).slice(0, KEEP).sort((a, b) => a.cost - b.cost);
   }
 
@@ -489,6 +691,7 @@ function MegaFlagFictional(core) {
    * grid: rows of codes (null = gap).
    * opts: {simplicity (0..1), threshold (0..1), cantons (bool),
    *        profileOf(code, side) -> readings [depth 0, depth 1] of a real flag's side,
+   *        gridOf(code) -> a real flag's colour grid (rows of letters), to trace its lines,
    *        edgesOf(code) -> {side: runs} (to see a Union Jack in a neighbour's side),
    *        real: {codes, reuse (bool), fits(code, side, neighbour) -> bool}: real flags that may fill a gap}.
    * Returns {grid, fakes: [ids], unfilled: [{x, y, reason}], reused: [{x, y, code}]}.
@@ -498,7 +701,7 @@ function MegaFlagFictional(core) {
     const cur = grid.map(r => r.slice());
     const tau = opts.threshold != null ? opts.threshold : 0.7;
     const a = Math.min(1, Math.max(0, opts.simplicity || 0));
-    const lambda = 0.01 + 0.5 * Math.pow(a, 1.5);
+    const lambda = 0.04 + 0.5 * Math.pow(a, 1.5);
     const J = s => Math.max(0, tau - s) + 0.05 * (1 - s);
     const unfilled = [], fakes = [], reused = [];
     const gaps = [];
@@ -537,12 +740,12 @@ function MegaFlagFictional(core) {
         for (const s of SIDES) {
           const nk = nbOf(k, s);
           if (nk < 0 || isGap.has(nk)) continue;
-          const p = opts.profileOf(cur[Math.floor(nk / cols)][nk % cols], OPP[s]);
-          if (p) out[s] = p;
+          const code = cur[Math.floor(nk / cols)][nk % cols], p = opts.profileOf(code, OPP[s]);
+          if (p) out[s] = { prof: p, grid: opts.gridOf ? opts.gridOf(code) : null };
         }
         return out;
       };
-      const C = clusterColours(group.flatMap(k => Object.values(realSides(k))));
+      const C = clusterColours(group.flatMap(k => Object.values(realSides(k)).map(f => f.prof)));
       if (C.length < 1) {
         for (const k of group) { unfilled.push({ x: k % cols, y: Math.floor(k / cols), reason: "no colours around it" }); await tick(); }
         continue;
@@ -579,7 +782,7 @@ function MegaFlagFictional(core) {
           const prof = {};
           if (SIDES.some(s => !(prof[s] = opts.profileOf(code, s)))) continue;
           let joins = 0;
-          for (const s of Object.keys(fixed)) joins += J(core.sideScore(prof[s], fixed[s]).score);
+          for (const s of Object.keys(fixed)) joins += J(core.sideScore(prof[s], fixed[s].prof).score);
           const own = -0.05 + 0.01 * (uses.get(code) || 0);
           out.push({ code, prof, own, joins, cost: own + joins });
         }
@@ -627,10 +830,15 @@ function MegaFlagFictional(core) {
       // 3. local improvement: each gap designed again with all its neighbours fixed
       const allSides = i => {
         const k = order[i], fixed = realSides(k);
-        for (const s of SIDES) { const nk = nbOf(k, s); if (idx.has(nk) && chosen[idx.get(nk)]) fixed[s] = chosen[idx.get(nk)].prof[OPP[s]]; }
+        for (const s of SIDES) {
+          const nk = nbOf(k, s), c = idx.has(nk) && chosen[idx.get(nk)];
+          if (!c) continue;
+          if (!c.grid) c.grid = c.code ? (opts.gridOf ? opts.gridOf(c.code) : null) : gridOfDesign(c);
+          fixed[s] = { prof: c.prof[OPP[s]], grid: c.grid };
+        }
         return fixed;
       };
-      const local = (c, fixed) => { let t = c.own; for (const s of Object.keys(fixed)) t += J(core.sideScore(c.prof[s], fixed[s]).score); return t; };
+      const local = (c, fixed) => { let t = c.own; for (const s of Object.keys(fixed)) t += J(core.sideScore(c.prof[s], fixed[s].prof).score); return t; };
       if (order.length > 1) {
         for (let round = 0; round < 3; round++) {
           let improved = false;
@@ -660,12 +868,12 @@ function MegaFlagFictional(core) {
         const c = chosen[i], x = k % cols, y = Math.floor(k / cols);
         if (!c || c.code) return;
         const fixed = allSides(i);
-        const scores = Object.keys(fixed).map(s => core.sideScore(c.prof[s], fixed[s]).score);
+        const scores = Object.keys(fixed).map(s => core.sideScore(c.prof[s], fixed[s].prof).score);
         const id = "~" + (++counter);
         registry.set(id, {
-          id, design: { g: c.g, col: c.col, ujCol: c.ujCol }, colours: C, profiles: c.prof,
-          name: `Made-up flag ${fakes.length + 1}`, kind: describeDesign(c.g, c.col),
-          exact: scores.every(v => v >= tau), score: scores.length ? Math.min(...scores) : 1, lines: lines(c.g, c.col),
+          id, design: { g: designOf(c.prims), col: c.col, ujCol: c.ujCol }, colours: C, profiles: c.prof,
+          name: `Made-up flag ${fakes.length + 1}`, kind: describeDesign(c.prims),
+          exact: scores.every(v => v >= tau), score: scores.length ? Math.min(...scores) : 1, lines: linesOf(c.prims),
         });
         cur[y][x] = id;
         fakes.push(id);
@@ -675,15 +883,15 @@ function MegaFlagFictional(core) {
   }
 
   /* ---------------- describing and drawing ---------------- */
-  const LAYER_NAME = { rect: "a canton", cross: "a cross", half: "divided diagonally", diag: "a diagonal band", saltire: "a saltire" };
-  function describeDesign(g, col) {
-    const n = g.cuts.length + 1;
-    const parts = g.over.map(L => L.t === "tri" ? (L.side === "left" ? "a hoist triangle" : "a fly triangle") : LAYER_NAME[L.t]);
-    if (g.uj) parts.push("a Union Jack canton");
-    let text = n === 1 ? "plain field" : `${n} ${g.dir === "h" ? "horizontal" : "vertical"} stripes`;
-    if (n === 1 && parts[0] === "divided diagonally") text = parts.shift();
-    if (parts.length) text += " with " + parts.join(" and ");
-    const L = lines(g, col);
+  const KIND_NAME = { split: "a straight division", band: "a band", triangle: "a triangle", uj: "a Union Jack canton" };
+  function describeDesign(prims) {
+    if (!prims.length) return "Plain field · 0 lines";
+    const counts = new Map();
+    for (const p of prims) counts.set(p.kind, (counts.get(p.kind) || 0) + 1);
+    const words = { 2: "two", 3: "three" };
+    const parts = [...counts].map(([k, n]) => n === 1 ? KIND_NAME[k] : `${words[n] || n} ${KIND_NAME[k].replace(/^an? /, "")}s`);
+    const text = parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0];
+    const L = linesOf(prims);
     return `${text[0].toUpperCase() + text.slice(1)} · ${L} line${L === 1 ? "" : "s"}`;
   }
   const renderCache = new Map();
@@ -722,7 +930,7 @@ function MegaFlagFictional(core) {
     },
     baseCode: () => null,
     // for tests and tools
-    _internals: { candidates, clusterColours, layouts, positions, descriptionLength, lines, slotAt, ujAt },
+    _internals: { candidates, clusterColours, entriesOf, shapes, traceSlope, slotAt, designOf, describeDesign, gridOfDesign },
   };
 }
 if (typeof module !== "undefined") module.exports = { MegaFlagFictional };

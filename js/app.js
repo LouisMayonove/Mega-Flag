@@ -701,7 +701,7 @@ async function fillGaps() {
       profileOf: profiles ? (c, s) => profileOf(c, s) : null,
       real: { codes: DB.sets[run.cfg.flag_set], reuse: true,
               fits: (c, side, nb) => adjacency(run.cfg.flag_set, run.cfg.threshold)[c][side].includes(nb) },
-      edgesOf: c => edgesOf(c, LEVEL),
+      edgesOf: c => edgesOf(c, LEVEL), gridOf: c => FLAGS[c] && FLAGS[c].grid,
     }, (n, t) => { btn.textContent = `Filling… ${n}/${t}`; });
   } catch (e) {
     // never leave the button disabled: say what went wrong and allow another try
