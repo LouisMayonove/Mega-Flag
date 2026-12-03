@@ -20,6 +20,7 @@ The page's own *How it works* section walks through each step with examples and 
 
 - Every flag slides by in colour order until you make a mega flag
 - Choose any mix of flag categories: countries, territories, European regions (France, Germany, Italy, UK nations and counties), US states, organisations, historical, pride, signal and racing, and others. The same flag under different names is used once
+- Keep only the flags mostly in the colours you pick (red, blue, white…)
 - Any grid size, or no size limit
 - Click a cell to place, replace, remove or pin a flag; the next search keeps pinned flags
 - Browse up to 100 different layouts, fill the gaps and download the result as a PNG

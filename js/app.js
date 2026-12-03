@@ -83,7 +83,7 @@ function hideTip() { tip.classList.remove("show"); }
 
 /* ------------------------------------------------------------------ settings */
 const opt = {
-  // set: the categories chosen, as "countries+territories" (see chooseCategories)
+  // set: the flag categories and colours chosen (see applyChoice)
   set: "", rows: 5, cols: 5, time: 15, nolimit: false, start: "",
   simplicity: 0.3, cantons: true, watch: false, slow: 0, threshold: 70,
   marks: false,         // dashed marks on weak joins and on filled-in gaps
@@ -105,13 +105,24 @@ for (const [c, f] of Object.entries(DB.flags)) {
 }
 const edgesOf = (c, lvl) => FLAGS[c].edges[lvl];
 const setCodes = () => DB.sets[opt.set];
-/** use the flags of these categories: registered as the flag set "a+b+..." */
-function chooseCategories(list) {
-  const key = CATEGORIES.map(([k]) => k).filter(k => list.includes(k)).join("+");
-  if (!DB.sets[key]) DB.sets[key] = oncePerFlag(ALL_CODES.filter(c => key.split("+").includes(categoryOf(c))));
+/** a flag's dominant colour: the named colour covering most of it */
+const DOMINANT = {};
+for (const c of ALL_CODES) DOMINANT[c] = Object.entries(DB.flags[c].colors || { white: 1 }).sort((a, b) => b[1] - a[1])[0][0];
+/** the colours some flag is mostly in, in palette order */
+const COLOURS = Object.keys(PAL).filter(k => ALL_CODES.some(c => DOMINANT[c] === k));
+const choice = { categories: ["countries", "territories"], colours: [...COLOURS] };
+/** the flags of these categories, mostly in these colours, the same flag once */
+const flagsOf = (categories, colours) =>
+  oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c])));
+/** use the flags of the categories and colours chosen: registered as the flag set "a+b|red+blue" */
+function applyChoice() {
+  const cats = CATEGORIES.map(([k]) => k).filter(k => choice.categories.includes(k));
+  const cols = COLOURS.filter(k => choice.colours.includes(k));
+  const key = cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "");
+  if (!DB.sets[key]) DB.sets[key] = flagsOf(cats, cols);
   opt.set = key;
 }
-chooseCategories(["countries", "territories"]);
+applyChoice();
 
 const Fictional = MegaFlagFictional(core, PAL, {
   gridOf: c => FLAGS[c] && FLAGS[c].grid,
@@ -985,24 +996,48 @@ function showThresholdPreview() {
 
 /* ------------------------------------------------------------------ wiring */
 function init() {
-  const sets = $("#sets"), chosen = () => [...sets.querySelectorAll("input:checked")].map(e => e.value);
-  const count = $("#sets-count");
-  const showCount = () => { count.textContent = `${setCodes().length} flags`; };
+  const sets = $("#sets"), colours = $("#colours");
+  const catCount = new Map(), colCount = new Map();
   sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "check" },
-    h("input", { type: "checkbox", value: k, checked: opt.set.split("+").includes(k) }),
-    label, h("span", { class: "muted" }, String(oncePerFlag(ALL_CODES.filter(c => categoryOf(c) === k)).length)))));
+    h("input", { type: "checkbox", value: k, checked: choice.categories.includes(k) }),
+    label, catCount.set(k, h("span", { class: "muted" })).get(k))));
+  colours.replaceChildren(...COLOURS.map(k => h("button", { type: "button", class: "colour", "data-colour": k,
+    "aria-pressed": "true", title: `Flags mostly ${k === "lightblue" ? "light blue" : k}` },
+    h("i", { style: `background: rgb(${PAL[k].join(",")})` }), colCount.set(k, h("span")).get(k))));
+  // the counts: each category with the colours chosen, each colour with the categories chosen
+  const showCounts = () => {
+    $("#sets-count").textContent = `${setCodes().length} flags`;
+    for (const [k] of CATEGORIES) catCount.get(k).textContent = flagsOf([k], choice.colours).length;
+    for (const k of COLOURS) {
+      const on = choice.colours.includes(k);
+      colCount.get(k).textContent = flagsOf(choice.categories, [k]).length;
+      colours.querySelector(`[data-colour=${k}]`).setAttribute("aria-pressed", on);
+    }
+  };
+  const changed = () => { applyChoice(); showCounts(); sets.dispatchEvent(new Event("megaflag:set")); };
   sets.addEventListener("change", e => {
-    if (!chosen().length) e.target.checked = true;             // at least one category
-    chooseCategories(chosen());
-    showCount();
-    sets.dispatchEvent(new Event("megaflag:set"));
+    const list = [...sets.querySelectorAll("input:checked")].map(b => b.value);
+    if (!list.length) { e.target.checked = true; return; }     // at least one category
+    choice.categories = list;
+    changed();
+  });
+  colours.addEventListener("click", e => {
+    const b = e.target.closest(".colour");
+    if (!b) return;
+    const k = b.dataset.colour, on = choice.colours.includes(k);
+    if (on && choice.colours.length === 1) return;              // at least one colour
+    // with every colour on, a click keeps only that one; then clicks add or remove colours
+    choice.colours = choice.colours.length === COLOURS.length ? [k] : on ? choice.colours.filter(o => o !== k) : [...choice.colours, k];
+    changed();
   });
   $("#sets-all").addEventListener("click", () => {
-    const boxes = [...sets.querySelectorAll("input")], all = boxes.every(b => b.checked);
-    boxes.forEach((b, i) => { b.checked = !all || i < 2; });   // all, or back to countries and territories
-    sets.dispatchEvent(new Event("change"));
+    const all = choice.categories.length === CATEGORIES.length;
+    choice.categories = all ? ["countries", "territories"] : CATEGORIES.map(([k]) => k);
+    sets.querySelectorAll("input").forEach(b => { b.checked = choice.categories.includes(b.value); });
+    changed();
   });
-  showCount();
+  $("#colours-all").addEventListener("click", () => { choice.colours = [...COLOURS]; changed(); });
+  showCounts();
   fillStarts();
   const bind = (id, key, conv = v => v, after) => {
     const e = $(id);
