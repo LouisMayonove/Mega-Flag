@@ -867,13 +867,50 @@ function drawWatch() {
 
 /* ------------------------------------------------------------------ explore the flags */
 let selected = null;
+/** for each flag: the flags above the threshold on each side (weak matches left out) */
+function strongMatches() {
+  const adj = adjacency(), weak = weakMatches(), out = {};
+  for (const c of setCodes())
+    out[c] = SIDES.map(s => new Set(adj[c][s].filter(o => o !== c && !weak.has(`${c} ${s} ${o}`))).size);
+  return out;
+}
+const COLOUR_TEXT = k => k === "lightblue" ? "light blue" : k;
+const colourCount = c => Object.values(DB.flags[c].colors || {}).filter(v => v >= 0.02).length;
+// how the flags are ordered: the key to compare (then by name), and the line shown under each name
+const SORTS = {
+  name: { key: () => 0 },
+  most: { key: (c, m) => -m[c].reduce((a, b) => a + b, 0), note: (c, m) => `${m[c].reduce((a, b) => a + b, 0)} matches` },
+  fewest: { key: (c, m) => m[c].reduce((a, b) => a + b, 0), note: (c, m) => `${m[c].reduce((a, b) => a + b, 0)} matches` },
+  category: { key: c => CATEGORIES.findIndex(([k]) => k === categoryOf(c)), note: c => CATEGORIES.find(([k]) => k === categoryOf(c))[1] },
+  colour: { key: c => COLOURS.indexOf(DOMINANT[c]), note: c => COLOUR_TEXT(DOMINANT[c]) },
+  colours: { key: c => colourCount(c), note: c => `${colourCount(c)} colour${colourCount(c) === 1 ? "" : "s"}` },
+  aspect: { key: c => DB.flags[c].original_aspect, note: c => { const a = DB.flags[c].original_aspect; return a >= 1 ? `${a.toFixed(2)} : 1` : `1 : ${(1 / a).toFixed(2)}`; } },
+};
+/** the category and colour lists of the filters: those of the flags chosen above, with their counts */
+function fillExploreFilters() {
+  const codes = setCodes();
+  const fill = (sel, first, items) => {
+    const v = sel.value;
+    sel.replaceChildren(h("option", { value: "" }, first), ...items.filter(([, , n]) => n).map(([k, label, n]) => h("option", { value: k }, `${label} (${n})`)));
+    sel.value = items.some(([k, , n]) => k === v && n) ? v : "";
+  };
+  fill($("#f-category"), "Every category", CATEGORIES.map(([k, label]) => [k, label, codes.filter(c => categoryOf(c) === k).length]));
+  fill($("#f-colour"), "Every colour", COLOURS.map(k => [k, `Mostly ${COLOUR_TEXT(k)}`, codes.filter(c => DOMINANT[c] === k).length]));
+}
 function renderGrid() {
   const q = $("#filter").value.trim().toLowerCase();
-  const codes = setCodes().filter(c => !q || c === q || [c, ...sameFlagAs(c)].some(o => name(o).toLowerCase().includes(q)))
-    .sort((a, b) => name(a).localeCompare(name(b)));
+  const cat = $("#f-category").value, col = $("#f-colour").value, shape = $("#f-shape").value, fit = $("#f-fit").value;
+  const sort = SORTS[$("#f-sort").value] || SORTS.name;
+  const needMatches = fit || $("#f-sort").value === "most" || $("#f-sort").value === "fewest";
+  const m = needMatches ? strongMatches() : null;
+  const codes = setCodes().filter(c => (!q || c === q || [c, ...sameFlagAs(c)].some(o => name(o).toLowerCase().includes(q)))
+      && (!cat || categoryOf(c) === cat) && (!col || DOMINANT[c] === col)
+      && (!shape || !!DB.flags[c].shaped === (shape === "shaped"))
+      && (!fit || (fit === "all4" ? m[c].every(n => n > 0) : m[c].some(n => n === 0))))
+    .map(c => [sort.key(c, m), c]).sort((a, b) => a[0] - b[0] || name(a[1]).localeCompare(name(b[1]))).map(([, c]) => c);
   $("#count").textContent = `${codes.length} flag${codes.length === 1 ? "" : "s"}`;
   $("#grid").replaceChildren(...codes.map(c => h("button", { class: "tile" + (c === selected ? " on" : ""), type: "button", title: name(c), onclick: () => selectFlag(c) },
-    flagImg(c), h("span", null, name(c)))));
+    flagImg(c), h("span", null, name(c)), sort.note ? h("small", null, sort.note(c, m)) : null)));
 }
 function flagImg(c, cls = "") {
   return h("img", { src: srcOf(c), alt: "", loading: "lazy", class: (DB.flags[c].shaped ? "shaped " : "") + cls });
@@ -1058,14 +1095,18 @@ function init() {
     e.addEventListener("change", read);
   };
   $("#sets").addEventListener("megaflag:set", () => {
-    fillStarts(); renderGrid(); showThresholdPreview();
+    fillStarts(); fillExploreFilters(); renderGrid(); showThresholdPreview();
     if (intro.on) { stopIntro(); startIntro(); }
     if (selected && !setCodes().includes(selected)) { selected = null; $("#detail").hidden = true; } else if (selected) selectFlag(selected);
   });
   bind("#rows", "rows", v => Math.max(1, Math.min(30, +v || 5)), resizeGrid);
   bind("#cols", "cols", v => Math.max(1, Math.min(30, +v || 5)), resizeGrid);
   bind("#time", "time", Number);
-  bind("#threshold", "threshold", Number, () => { showThresholdPreview(); if (selected) selectFlag(selected); });
+  bind("#threshold", "threshold", Number, () => {
+    showThresholdPreview();
+    if (selected) selectFlag(selected);
+    else if ($("#f-fit").value || /most|fewest/.test($("#f-sort").value)) renderGrid();   // matches depend on it
+  });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
   showThresholdPreview();
   bind("#nolimit", "nolimit", Boolean, () => { $("#size-field").classList.toggle("off", opt.nolimit); });
@@ -1088,6 +1129,14 @@ function init() {
   $("#tie-prev").addEventListener("click", () => { run.tie = (run.tie - 1 + run.ties.length) % run.ties.length; showTie(); });
   $("#tie-next").addEventListener("click", () => { run.tie = (run.tie + 1) % run.ties.length; showTie(); });
   $("#filter").addEventListener("input", renderGrid);
+  for (const id of ["#f-category", "#f-colour", "#f-shape", "#f-fit", "#f-sort"]) $(id).addEventListener("change", renderGrid);
+  $("#f-reset").addEventListener("click", () => {
+    $("#filter").value = "";
+    for (const id of ["#f-category", "#f-colour", "#f-shape", "#f-fit"]) $(id).value = "";
+    $("#f-sort").value = "name";
+    renderGrid();
+  });
+  fillExploreFilters();
   let lastW = innerWidth;
   addEventListener("resize", () => {
     if (intro.on || Math.abs(innerWidth - lastW) < 40 || !show.grid) return;

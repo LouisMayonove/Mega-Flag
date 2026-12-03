@@ -103,6 +103,20 @@
   <p class="lead">Click a flag to see what can sit next to it.</p>
   <div class="explore-bar">
     <input type="search" id="filter" placeholder="Find a flag…" aria-label="Find a flag">
+    <select id="f-category" aria-label="Category"></select>
+    <select id="f-colour" aria-label="Mostly in"></select>
+    <select id="f-shape" aria-label="Shape">
+      <option value="">Any shape</option><option value="whole">Whole flags</option><option value="shaped">Odd shapes</option>
+    </select>
+    <select id="f-fit" aria-label="Matches">
+      <option value="">Any matches</option><option value="all4">Matches on all four sides</option><option value="lonely">A side nothing reaches</option>
+    </select>
+    <label class="sort">Sort by <select id="f-sort">
+      <option value="name">Name</option><option value="most">Most matches</option><option value="fewest">Fewest matches</option>
+      <option value="category">Category</option><option value="colour">Main colour</option>
+      <option value="colours">Number of colours</option><option value="aspect">Proportions (square first)</option>
+    </select></label>
+    <button class="link" type="button" id="f-reset">reset</button>
     <span class="muted" id="count"></span>
   </div>
   <div class="flag-detail" id="detail" hidden></div>
