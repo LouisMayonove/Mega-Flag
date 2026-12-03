@@ -124,7 +124,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03m";
+    sc.src = "data/scores_rot.js?v=2026-12-03r";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -184,8 +184,9 @@ for (const c of ALL_CODES) DOMINANT[c] = Object.entries(DB.flags[c].colors || { 
 /** the colours some flag is mostly in, in palette order */
 const COLOURS = Object.keys(PAL).filter(k => ALL_CODES.some(c => DOMINANT[c] === k));
 // whole: only flags that fill their whole tile (no Nepal, no swallowtail or pennant)
-const choice = { categories: ["countries", "territories"], colours: [...COLOURS], whole: false };
-const CHOICE_DEFAULTS = { categories: [...choice.categories], colours: [...COLOURS], whole: false };
+// emoji: only flags that exist as emoji, and the mega flag also given as emoji text
+const choice = { categories: ["countries", "territories"], colours: [...COLOURS], whole: false, emoji: false };
+const CHOICE_DEFAULTS = { categories: [...choice.categories], colours: [...COLOURS], whole: false, emoji: false };
 function saveSettings() {
   try {
     const o = {};
@@ -208,15 +209,36 @@ function setChoice(c) {
   if (cats.length) choice.categories = cats;
   if (cols.length) choice.colours = cols;
   if (typeof c.whole === "boolean") choice.whole = c.whole;
+  if (typeof c.emoji === "boolean") choice.emoji = c.emoji;
 }
+/* ------------------------------------------------------------------ emoji */
+// The flags that exist as emoji (data/db.js, set "emoji"): a country or territory is its two
+// regional indicator letters; England, Scotland and Wales are tag sequences; a few are their own.
+const EMOJI_SET = new Set(DB.sets.emoji || []);
+const EMOJI_OWN = {
+  black: "\u{1F3F4}", white: "\u{1F3F3}\uFE0F", checkered: "\u{1F3C1}", triangular: "\u{1F6A9}",
+  pirate: "\u{1F3F4}\u200D\u2620\uFE0F", rainbow: "\u{1F3F3}\uFE0F\u200D\u{1F308}",
+  transgender: "\u{1F3F3}\uFE0F\u200D\u26A7\uFE0F",
+};
+const EMOJI_GAP = "\u2B1C";                 // a white square: a gap, or a made-up flag
+function emojiOf(c) {
+  if (!c || !EMOJI_SET.has(c)) return EMOJI_GAP;
+  if (EMOJI_OWN[c]) return EMOJI_OWN[c];
+  if (/^gb-(eng|sct|wls)$/.test(c))
+    return "\u{1F3F4}" + [..."gb" + c.slice(3)].map(ch => String.fromCodePoint(0xE0000 + ch.charCodeAt(0))).join("") + "\u{E007F}";
+  return [...c.toUpperCase()].map(ch => String.fromCodePoint(0x1F1E6 + ch.charCodeAt(0) - 65)).join("");
+}
+/** a grid of codes as emoji text, a line per row */
+const emojiText = grid => grid.map(row => row.map(emojiOf).join("")).join("\n");
 /** the flags of these categories, mostly in these colours, the same flag once */
-const flagsOf = (categories, colours, whole = choice.whole) =>
-  oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c]) && !(whole && DB.flags[c].shaped)));
+const flagsOf = (categories, colours, whole = choice.whole, emoji = choice.emoji) =>
+  oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c])
+    && !(whole && DB.flags[c].shaped) && !(emoji && !EMOJI_SET.has(c))));
 /** use the flags of the categories and colours chosen: registered as the flag set "a+b|red+blue" */
 function applyChoice() {
   const cats = CATEGORIES.map(([k]) => k).filter(k => choice.categories.includes(k));
   const cols = COLOURS.filter(k => choice.colours.includes(k));
-  const key = cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "") + (choice.whole ? "|whole" : "");
+  const key = cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "") + (choice.whole ? "|whole" : "") + (choice.emoji ? "|emoji" : "");
   if (!DB.sets[key]) DB.sets[key] = flagsOf(cats, cols);
   opt.set = key;
 }
@@ -244,7 +266,8 @@ function pctText(v, t = opt.threshold) {
 // Flags may touch where their sides score `threshold` (%) or more; a side with nothing that
 // reaches it takes its best-scoring flags ("weak" matches), so that every side has a neighbour.
 // With the upside-down option on (and its scores loaded), the flags' twins are in too.
-const turning = () => opt.rotate && !!rotData;
+// (not in emoji mode: an emoji cannot be turned)
+const turning = () => opt.rotate && !!rotData && !choice.emoji;
 function adjacency(set = opt.set, threshold = opt.threshold) {
   const key = set + "|" + threshold + (turning() ? "|turned" : "");
   if (!adjCache.has(key)) {
@@ -768,8 +791,16 @@ function fillText() {
 }
 
 /* the mega flag on the page */
+/** emoji mode: the mega flag on the page as emoji text, to copy */
+function showEmoji() {
+  const box = $("#emoji-out"), g = show.grid;
+  box.hidden = !choice.emoji || !g || !g.flat().some(Boolean);
+  if (!box.hidden) $("#emoji-text").textContent = emojiText(g);
+  $("#emoji-windows").hidden = !/Windows/.test(navigator.userAgent);
+}
 async function drawStage(grid, filled) {
   show.grid = grid;
+  showEmoji();
   const stage = $("#stage");
   const rows = grid.length, cols = grid[0].length;
   const avail = Math.max(stage.clientWidth, 260);
@@ -1101,6 +1132,7 @@ function encodeState() {
   q.set("c", choice.categories.join("."));
   if (choice.colours.length < COLOURS.length) q.set("k", choice.colours.join("."));
   if (choice.whole) q.set("w", "1");
+  if (choice.emoji) q.set("e", "1");
   if (opt.rotate) q.set("r", "1");
   return q.toString();
 }
@@ -1116,7 +1148,7 @@ async function readHash() {
   const rows = Math.min(30, +size[1]), cols = Math.min(30, +size[2]);
   if (!rows || !cols || cells.length !== rows * cols) return false;
   if (q.get("t")) opt.threshold = Math.max(50, Math.min(99, +q.get("t") || 70));
-  setChoice({ categories: (q.get("c") || "").split("."), colours: q.get("k") ? q.get("k").split(".") : [...COLOURS], whole: q.get("w") === "1" });
+  setChoice({ categories: (q.get("c") || "").split("."), colours: q.get("k") ? q.get("k").split(".") : [...COLOURS], whole: q.get("w") === "1", emoji: q.get("e") === "1" });
   opt.rotate = q.get("r") === "1";
   if (opt.rotate) await loadRot().catch(() => { opt.rotate = false; });
   applyChoice();
@@ -1552,6 +1584,7 @@ function syncInputs() {
   $("#threshold").value = opt.threshold; $("#simplicity").value = opt.simplicity; $("#cantons").checked = opt.cantons;
   $("#watch-on").value = opt.watch ? String(opt.slow) : "off";
   $("#whole").checked = choice.whole;
+  $("#emoji").checked = choice.emoji;
   $("#size-field").classList.toggle("off", opt.nolimit);
   $("#sets").querySelectorAll("input").forEach(b => { b.checked = choice.categories.includes(b.value); });
 }
@@ -1624,6 +1657,11 @@ function init() {
   });
   $("#colours-all").addEventListener("click", () => { choice.colours = [...COLOURS]; changed(); });
   $("#whole").addEventListener("change", e => { choice.whole = e.target.checked; changed(); });
+  $("#emoji").addEventListener("change", e => { choice.emoji = e.target.checked; changed(); showEmoji(); });
+  $("#copy-emoji").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(emojiText(show.grid)); toast("Emoji copied."); }
+    catch (e) { const r = document.createRange(); r.selectNodeContents($("#emoji-text")); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Selected: press Ctrl+C to copy."); }
+  });
   applyChoice();
   syncInputs();
   showCounts();
@@ -1671,7 +1709,7 @@ function init() {
   $("#reset-settings").addEventListener("click", () => {
     try { localStorage.removeItem(STORE); } catch (e) { /* nothing kept */ }
     Object.assign(opt, OPT_DEFAULTS, { set: opt.set });
-    Object.assign(choice, { categories: [...CHOICE_DEFAULTS.categories], colours: [...COLOURS], whole: false });
+    Object.assign(choice, { categories: [...CHOICE_DEFAULTS.categories], colours: [...COLOURS], whole: false, emoji: false });
     syncInputs(); changed(); showThresholdPreview(); drawFillPreview();
     toast("Every setting is back to its default.");
   });

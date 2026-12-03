@@ -410,3 +410,10 @@ button.link:focus-visible, .picker-list button:focus-visible, summary:focus-visi
   .stage { overflow-x: auto; justify-content: flex-start; }
   .stage canvas.mega { margin: 0 auto; }
 }
+
+/* emoji mode: the mega flag as emoji text */
+.emoji-out { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px; margin: 4px 0 12px; }
+.emoji-out pre { margin: 0; padding: 8px 12px; font: 1.6rem/1.15 "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; user-select: all; overflow-x: auto; max-width: 100%; }
+.check.emoji-mode { margin-top: 8px; }
+#emoji-windows { flex-basis: 100%; text-align: center; margin: 0; }

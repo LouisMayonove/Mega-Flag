@@ -21,6 +21,7 @@ The page's own *How it works* section walks through each step with examples and 
 - Every flag slides by in colour order until you make a mega flag
 - Choose any mix of flag categories: countries, territories, European regions (France, Germany, Italy, Spain, Switzerland, Austria, the Benelux, Poland, the Nordic countries, Portugal, Czechia, UK nations and counties), US states, states and provinces (Canada, Australia, Brazil, Mexico, Argentina, Japan, Russia), unrecognised states and micronations, organisations, historical, pride, signal and racing, and others. The same flag under different names is used once
 - Optionally let the search turn flags upside down (half turns only: a quarter turn would not fit the 3:2 cells); each flag is still used once, either way up
+- Emoji mode: only the flags that exist as emoji, and the mega flag as emoji text to copy and paste
 - Keep only the flags mostly in the colours you pick (red, blue, white…)
 - Any grid size, or no size limit
 - Click a cell to place, replace, remove or pin a flag; the next search keeps pinned flags
