@@ -117,7 +117,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03k";
+    sc.src = "data/scores_rot.js?v=2026-12-03l";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -949,6 +949,7 @@ function drawWatch() {
 
 /* ------------------------------------------------------------------ explore the flags */
 let selected = null;
+let sortDown = false;                 // Explore: the sort order turned round
 /** for each flag: the flags above the threshold on each side (weak matches left out) */
 function strongMatches() {
   const adj = adjacency(), weak = weakMatches(), out = {};
@@ -965,10 +966,11 @@ const evenColours = c => {
 };
 const colourCount = c => Object.values(DB.flags[c].colors || {}).filter(v => v >= 0.02).length;
 // how the flags are ordered: the key to compare (then by name), and the line shown under each name
+// down: the order a sort starts in when chosen (true: largest first); the button turns it round
+const matchCount = (c, m) => m[c].reduce((a, b) => a + b, 0);
 const SORTS = {
   name: { key: () => 0 },
-  most: { key: (c, m) => -m[c].reduce((a, b) => a + b, 0), note: (c, m) => `${m[c].reduce((a, b) => a + b, 0)} matches` },
-  fewest: { key: (c, m) => m[c].reduce((a, b) => a + b, 0), note: (c, m) => `${m[c].reduce((a, b) => a + b, 0)} matches` },
+  matches: { key: matchCount, note: (c, m) => `${matchCount(c, m)} matches`, down: true },
   category: { key: c => CATEGORIES.findIndex(([k]) => k === categoryOf(c)), note: c => CATEGORIES.find(([k]) => k === categoryOf(c))[1] },
   colour: { key: c => COLOURS.indexOf(DOMINANT[c]), note: c => COLOUR_TEXT(DOMINANT[c]) },
   uniform: { key: c => evenColours(c), note: c => `${evenColours(c).toFixed(1)} even colours` },
@@ -992,14 +994,17 @@ function fillExploreFilters() {
 function renderGrid() {
   const q = $("#filter").value.trim().toLowerCase();
   const cat = $("#f-category").value, col = $("#f-colour").value, shape = $("#f-shape").value, fit = $("#f-fit").value;
-  const sort = SORTS[$("#f-sort").value] || SORTS.name;
-  const needMatches = fit || $("#f-sort").value === "most" || $("#f-sort").value === "fewest";
+  const sort = SORTS[$("#f-sort").value] || SORTS.name, dir = sortDown ? -1 : 1;
+  const needMatches = fit || $("#f-sort").value === "matches";
   const m = needMatches ? strongMatches() : null;
   const codes = setCodes().filter(c => (!q || c === q || [c, ...sameFlagAs(c)].some(o => name(o).toLowerCase().includes(q)))
       && (!cat || categoryOf(c) === cat) && (!col || DOMINANT[c] === col)
       && (!shape || (shape === "review" ? !!DB.flags[c].review : !!DB.flags[c].shaped === (shape === "shaped")))
       && (!fit || (fit === "all4" ? m[c].every(n => n > 0) : m[c].some(n => n === 0))))
-    .map(c => [sort.key(c, m), c]).sort((a, b) => a[0] - b[0] || name(a[1]).localeCompare(name(b[1]))).map(([, c]) => c);
+    .map(c => [sort.key(c, m), c])
+    // by the key in the order chosen; then by name (in that order too when sorting by name)
+    .sort((a, b) => dir * (a[0] - b[0]) || (sort === SORTS.name ? dir : 1) * name(a[1]).localeCompare(name(b[1])))
+    .map(([, c]) => c);
   $("#count").textContent = `${codes.length} flag${codes.length === 1 ? "" : "s"}`;
   $("#grid").replaceChildren(...codes.map(c => h("button", { class: "tile" + (c === selected ? " on" : ""), type: "button", title: name(c), onclick: () => selectFlag(c) },
     flagImg(c), h("span", null, name(c)), sort.note ? h("small", null, sort.note(c, m)) : null)));
@@ -1058,7 +1063,7 @@ let profilesPromise = null;
 function loadProfiles() {
   if (!profilesPromise) profilesPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/profiles.js?v=2026-12-03k";
+    sc.src = "data/profiles.js?v=2026-12-03l";
     sc.onload = () => resolve(window.MEGAFLAG_PROFILES);
     sc.onerror = () => reject(new Error("cannot load the side colours"));
     document.head.append(sc);
@@ -1206,7 +1211,7 @@ function init() {
   bind("#threshold", "threshold", Number, () => {
     showThresholdPreview();
     if (selected) selectFlag(selected);
-    else if ($("#f-fit").value || /most|fewest/.test($("#f-sort").value)) renderGrid();   // matches depend on it
+    else if ($("#f-fit").value || $("#f-sort").value === "matches") renderGrid();   // matches depend on it
   });
   $("#threshold").addEventListener("input", e => { opt.threshold = +e.target.value; showThresholdPreview(); });
   showThresholdPreview();
@@ -1234,11 +1239,20 @@ function init() {
   $("#tie-prev").addEventListener("click", () => { run.tie = (run.tie - 1 + run.ties.length) % run.ties.length; showTie(); });
   $("#tie-next").addEventListener("click", () => { run.tie = (run.tie + 1) % run.ties.length; showTie(); });
   $("#filter").addEventListener("input", renderGrid);
-  for (const id of ["#f-category", "#f-colour", "#f-shape", "#f-fit", "#f-sort"]) $(id).addEventListener("change", renderGrid);
+  for (const id of ["#f-category", "#f-colour", "#f-shape", "#f-fit"]) $(id).addEventListener("change", renderGrid);
+  const showDir = () => {
+    $("#f-dir").classList.toggle("down", sortDown);
+    $("#f-dir").setAttribute("aria-label", sortDown ? "Descending: click for ascending" : "Ascending: click for descending");
+    $("#f-dir").title = $("#f-dir").getAttribute("aria-label");
+  };
+  $("#f-sort").addEventListener("change", () => { sortDown = !!(SORTS[$("#f-sort").value] || {}).down; showDir(); renderGrid(); });
+  $("#f-dir").addEventListener("click", () => { sortDown = !sortDown; showDir(); renderGrid(); });
+  showDir();
   $("#f-reset").addEventListener("click", () => {
     $("#filter").value = "";
     for (const id of ["#f-category", "#f-colour", "#f-shape", "#f-fit"]) $(id).value = "";
     $("#f-sort").value = "name";
+    sortDown = false; showDir();
     renderGrid();
   });
   fillExploreFilters();

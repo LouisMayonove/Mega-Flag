@@ -6,7 +6,7 @@
 <title>Mega Flag</title>
 <meta name="description" content="Tile the world's flags on a grid so that every pair of touching flags has matching edges. How big can it get?">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'%3E%3Crect width='10' height='10' fill='%23c8102e'/%3E%3Crect x='10' width='10' height='10' fill='%23fff'/%3E%3Crect x='20' width='10' height='10' fill='%230038a8'/%3E%3Crect y='10' width='10' height='10' fill='%23c8102e'/%3E%3Crect x='10' y='10' width='10' height='10' fill='%23fff'/%3E%3Crect x='20' y='10' width='10' height='10' fill='%230038a8'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=2026-12-03k">
+<link rel="stylesheet" href="css/style.css?v=2026-12-03l">
 </head>
 <body>
 
@@ -113,10 +113,11 @@
       <option value="">Any matches</option><option value="all4">Matches on all four sides</option><option value="lonely">A side nothing reaches</option>
     </select>
     <label class="sort">Sort by <select id="f-sort">
-      <option value="name">Name</option><option value="most">Most matches</option><option value="fewest">Fewest matches</option>
+      <option value="name">Name</option><option value="matches">Matches</option>
       <option value="category">Category</option><option value="colour">Main colour</option>
-      <option value="uniform">Uniformity (plainest first)</option><option value="colours">Number of colours</option>
+      <option value="uniform">Uniformity</option><option value="colours">Number of colours</option>
     </select></label>
+    <button class="btn icon sort-dir" id="f-dir" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16"/><path d="m3 16 4 4 4-4"/><path d="M14 6h3"/><path d="M14 12h5"/><path d="M14 18h7"/></svg></button>
     <button class="link" type="button" id="f-reset">reset</button>
     <span class="muted" id="count"></span>
   </div>
@@ -176,13 +177,13 @@
 
 <div id="tooltip" role="tooltip"></div>
 
-<script src="data/db.js?v=2026-12-03k"></script>
-<script src="data/shallow.js?v=2026-12-03k"></script>
-<script src="data/scores.js?v=2026-12-03k"></script>
+<script src="data/db.js?v=2026-12-03l"></script>
+<script src="data/shallow.js?v=2026-12-03l"></script>
+<script src="data/scores.js?v=2026-12-03l"></script>
 <!-- ?v=: change it when the scripts change, so that browsers do not mix new and cached files -->
-<script src="js/core.js?v=2026-12-03k"></script>
-<script src="js/fictional.js?v=2026-12-03k"></script>
-<script src="js/app.js?v=2026-12-03k"></script>
-<script src="js/how.js?v=2026-12-03k"></script>
+<script src="js/core.js?v=2026-12-03l"></script>
+<script src="js/fictional.js?v=2026-12-03l"></script>
+<script src="js/app.js?v=2026-12-03l"></script>
+<script src="js/how.js?v=2026-12-03l"></script>
 </body>
 </html>
