@@ -215,7 +215,8 @@ h2 { font-size: 1.3rem; }
 .compare-head { display: flex; align-items: center; gap: 8px; font-size: .85rem; }
 .compare-head b { flex: 1; }
 .strips { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; margin: 6px 0; font-size: .78rem; color: var(--text-2); }
-.strip { width: 100%; height: 14px; image-rendering: pixelated; box-shadow: 0 0 0 1px rgba(0, 0, 0, .1); }
+.strip { width: 100%; height: 14px; image-rendering: pixelated; box-shadow: 0 0 0 1px rgba(0, 0, 0, .1);
+  background: repeating-conic-gradient(#d5d9e0 0 25%, #fff 0 50%) 0 0 / 8px 8px; }
 .mini.rough img { outline: 2px dashed #c77a1a; outline-offset: 1px; }
 .mini:hover img { box-shadow: 0 0 0 2px var(--accent); }
 
@@ -237,7 +238,9 @@ h2 { font-size: 1.3rem; }
 .tiles-pair img.tile32 { width: 210px; }
 .tiles-pair figcaption { font-size: .8rem; color: var(--text-2); margin-top: 4px; }
 .tiles-pair .arrow { font-size: 1.6rem; color: var(--text-2); }
-.hstrip { image-rendering: pixelated; box-shadow: 0 0 0 1px rgba(0, 0, 0, .12); display: block; }
+.hstrip { image-rendering: pixelated; box-shadow: 0 0 0 1px rgba(0, 0, 0, .12); display: block;
+  /* where a shaped flag has no colour: a checkerboard, not white */
+  background: repeating-conic-gradient(#d5d9e0 0 25%, #fff 0 50%) 0 0 / 8px 8px; }
 .hstrip.h { width: 100%; height: 14px; }
 .hstrip.v { width: 14px; height: 100%; }
 .sides-grid { display: grid; grid-template-columns: 14px 240px 14px; grid-template-rows: 14px 160px 14px; gap: 6px; }
@@ -248,6 +251,7 @@ h2 { font-size: 1.3rem; }
 .score-view { display: flex; flex-direction: column; gap: 12px; }
 .score-top { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
 .pair-flags.big img { width: 120px; height: 80px; object-fit: fill; }
+.pair-flags.big img.shaped { object-fit: contain; object-position: left; }
 .score-strips { flex: 1; min-width: 220px; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; font-size: .8rem; color: var(--text-2); }
 .score-strips small { grid-column: 2; }
 .breakdown { display: grid; gap: 6px; max-width: 560px; }
