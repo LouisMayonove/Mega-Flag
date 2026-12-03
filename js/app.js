@@ -709,7 +709,7 @@ async function fillGaps() {
     btn.disabled = false;
     btn.textContent = "Fill the gaps";
     describe();
-    setStatus($("#status").innerHTML + `<br><span class="note">The gaps could not be filled: ${esc(String(e && e.message || e))}</span>`);
+    setStatus($("#status").innerHTML + `<br><span class="note">The gaps could not be filled: ${esc(String(e && e.message || e))}. If the page was just updated, reload it with Ctrl+Shift+R.</span>`);
     return;
   }
   btn.disabled = false;
