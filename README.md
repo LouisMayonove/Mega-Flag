@@ -19,7 +19,11 @@ The page's own *How it works* section walks through each step with examples and 
 ## Features
 
 - Every flag slides by in colour order until you make a mega flag
-- Choose any mix of flag categories: countries, territories, European regions (France, Germany, Italy, Spain, Switzerland, Austria, the Benelux, Poland, the Nordic countries, Portugal, Czechia, UK nations and counties), US states, states and provinces (Canada, Australia, Brazil, Mexico, Argentina, Japan, Russia), unrecognised states and micronations, organisations, historical, pride, signal and racing, and others. The same flag under different names is used once
+- Choose any mix of flag categories, in four groups (a group's name switches it all on or off). The same flag under different names is used once
+  - **Countries** by continent: Africa, the Americas, Asia, Europe, Oceania. Continents follow one rule, the UN geoscheme: Turkey, Cyprus and the Caucasus are in Asia, Russia in Europe
+  - **Regions** (states, provinces, counties…) by the continent of their country: Europe (UK nations and counties, France, Germany, Italy, Spain, Switzerland, Austria, the Benelux, Poland, the Nordic countries, Portugal, Czechia, Russia), the Americas (US states, Canada, Brazil, Mexico, Argentina), Asia (Japan), Oceania (Australia)
+  - **Other places**: territories, disputed states (Taiwan, Kosovo, Abkhazia…), micronations, historical
+  - **Symbols**: organisations, pride, signal flags, racing flags, other (black, white, pirate and triangular flags)
 - Optionally let the search turn flags upside down (half turns only: a quarter turn would not fit the 3:2 cells); each flag is still used once, either way up
 - Emoji mode: only the flags that exist as emoji, and the mega flag as emoji text to copy and paste
 - Keep only the flags mostly in the colours you pick (red, blue, white…)

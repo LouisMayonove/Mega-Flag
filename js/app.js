@@ -26,19 +26,40 @@ function oncePerFlag(codes) {
 const sameFlagAs = c => (SAME_GROUP[c] || []).filter(o => o !== c);
 // Flag categories: every flag is in exactly one. A mega flag uses the flags of the categories
 // chosen, the same flag under different names only once.
-const CATEGORIES = [
-  ["countries", "Countries"], ["territories", "Territories"], ["regions", "European regions"], ["us", "US states"],
-  ["provinces", "States and provinces"], ["unrecognised", "Unrecognised states and micronations"],
-  ["orgs", "Organisations"], ["historical", "Historical"], ["pride", "Pride"], ["signals", "Signal and racing"], ["other", "Other"],
+// [key, pill label, full label], in groups shown under a heading. Places are sorted by
+// continent with one rule, the UN geoscheme (so Turkey, Cyprus and the Caucasus are in Asia,
+// Russia in Europe); a region (state, province, county…) goes with its country.
+const CATEGORY_GROUPS = [
+  ["Countries", [["africa", "Africa", "Countries in Africa"], ["americas", "Americas", "Countries in the Americas"],
+    ["asia", "Asia", "Countries in Asia"], ["europe", "Europe", "Countries in Europe"], ["oceania", "Oceania", "Countries in Oceania"]]],
+  ["Regions", [["regions-europe", "Europe", "Regions in Europe"], ["regions-americas", "Americas", "Regions in the Americas"],
+    ["regions-asia", "Asia", "Regions in Asia"], ["regions-oceania", "Oceania", "Regions in Oceania"]]],
+  ["Other places", [["territories", "Territories", "Territories"], ["disputed", "Disputed states", "Disputed states"],
+    ["micronations", "Micronations", "Micronations"], ["historical", "Historical", "Historical"]]],
+  ["Symbols", [["orgs", "Organisations", "Organisations"], ["pride", "Pride", "Pride"],
+    ["signals", "Signal flags", "Signal flags"], ["racing", "Racing flags", "Racing flags"], ["other", "Other", "Other flags"]]],
 ];
-const CATEGORY_OF = { eu: "orgs", un: "orgs", rainbow: "pride", transgender: "pride", checkered: "signals",
-  "gb-eng": "regions", "gb-sct": "regions", "gb-wls": "regions", "gb-nir": "regions", ic: "regions",
+const CATEGORIES = CATEGORY_GROUPS.flatMap(([, items]) => items);
+const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map(([k, , long]) => [k, long]));
+const DEFAULT_CATEGORIES = ["africa", "americas", "asia", "europe", "oceania", "territories"];
+// the continent of each country, by its ISO code
+const CONTINENT = {};
+for (const [k, list] of Object.entries({
+  africa: "ao bf bi bj bw cd cf cg ci cm cv dj dz eg er et ga gh gm gn gq gw ke km lr ls ly ma mg ml mr mu mw mz na ne ng rw sc sd sl sn so ss st sz td tg tn tz ug za zm zw",
+  americas: "ag ar bb bo br bs bz ca cl co cr cu dm do ec gd gt gy hn ht jm kn lc mx ni pa pe py sr sv tt us uy vc ve",
+  asia: "ae af am az bd bh bn bt cn cy ge id il in iq ir jo jp kg kh kp kr kw kz la lb lk mm mn mv my np om ph pk ps qa sa sg sy th tj tl tm tr uz vn ye",
+  europe: "ad al at ba be bg by ch cz de dk ee es fi fr gb gr hr hu ie is it li lt lu lv mc md me mk mt nl no pl pt ro rs ru se si sk sm ua va",
+  oceania: "au fj fm ki mh nr nz pg pw sb to tv vu ws",
+})) for (const c of list.split(" ")) CONTINENT[c] = k;
+const CATEGORY_OF = { eu: "orgs", un: "orgs", rainbow: "pride", transgender: "pride", checkered: "racing",
+  tw: "disputed", xk: "disputed", ic: "regions-europe", ea: "regions-europe",
   black: "other", white: "other", pirate: "other", triangular: "other" };
+const CATEGORY_OF_PREFIX = { hist: "historical", unrec: "disputed", micro: "micronations", org: "orgs", pride: "pride", sig: "signals", race: "racing" };
 function categoryOf(c) {
   if (CATEGORY_OF[c]) return CATEGORY_OF[c];
-  const sets = DB.flags[c].sets || [];
-  for (const k of ["countries", "regions", "provinces", "unrecognised", "orgs", "pride", "signals", "historical"]) if (sets.includes(k)) return k;
-  return c.startsWith("us-") ? "us" : "territories";
+  if (!c.includes("-")) return CONTINENT[c] || "territories";
+  const p = c.split("-")[0];
+  return CATEGORY_OF_PREFIX[p] || (CONTINENT[p] ? "regions-" + CONTINENT[p] : "other");
 }
 const SIDE_TEXT = { top: "↑ Above it", bottom: "↓ Under it", left: "← Left of it", right: "→ Right of it" };
 const SIDE_ARROW = { top: "↑", right: "→", bottom: "↓", left: "←" };
@@ -124,7 +145,7 @@ let rotData = null, rotPromise = null;
 function loadRot() {
   if (!rotPromise) rotPromise = new Promise((resolve, reject) => {
     const sc = document.createElement("script");
-    sc.src = "data/scores_rot.js?v=2026-12-03s";
+    sc.src = "data/scores_rot.js?v=2026-12-03t";
     sc.onload = () => {
       const data = window.MEGAFLAG_SCORES_ROT;
       data.has = new Set(data.codes);
@@ -185,11 +206,15 @@ for (const c of ALL_CODES) DOMINANT[c] = Object.entries(DB.flags[c].colors || { 
 const COLOURS = Object.keys(PAL).filter(k => ALL_CODES.some(c => DOMINANT[c] === k));
 // whole: only flags that fill their whole tile (no Nepal, no swallowtail or pennant)
 // emoji: only flags that exist as emoji, and the mega flag also given as emoji text
-const choice = { categories: ["countries", "territories"], colours: [...COLOURS], whole: false, emoji: false };
+const choice = { categories: [...DEFAULT_CATEGORIES], colours: [...COLOURS], whole: false, emoji: false };
 const CHOICE_DEFAULTS = { categories: [...choice.categories], colours: [...COLOURS], whole: false, emoji: false };
 /** categories, colours and "whole" from saved or shared settings; unknown names are dropped */
+// the categories of links made before they were split up
+const OLD_CATEGORIES = { countries: ["africa", "americas", "asia", "europe", "oceania"], regions: ["regions-europe"],
+  us: ["regions-americas"], provinces: ["regions-europe", "regions-americas", "regions-asia", "regions-oceania"],
+  unrecognised: ["disputed", "micronations"] };
 function setChoice(c) {
-  const cats = (c.categories || []).filter(k => CATEGORIES.some(([o]) => o === k));
+  const cats = (c.categories || []).flatMap(k => OLD_CATEGORIES[k] || [k]).filter(k => CATEGORY_LABEL[k]);
   const cols = (c.colours || []).filter(k => COLOURS.includes(k));
   if (cats.length) choice.categories = cats;
   if (cols.length) choice.colours = cols;
@@ -1321,7 +1346,7 @@ const matchCount = (c, m) => m[c].reduce((a, b) => a + b, 0);
 const SORTS = {
   name: { key: () => 0 },
   matches: { key: matchCount, note: (c, m) => `${matchCount(c, m)} matches`, down: true },
-  category: { key: c => CATEGORIES.findIndex(([k]) => k === categoryOf(c)), note: c => CATEGORIES.find(([k]) => k === categoryOf(c))[1] },
+  category: { key: c => CATEGORIES.findIndex(([k]) => k === categoryOf(c)), note: c => CATEGORY_LABEL[categoryOf(c)] },
   colour: { key: c => COLOURS.indexOf(DOMINANT[c]), note: c => COLOUR_TEXT(DOMINANT[c]) },
   uniform: { key: c => evenColours(c), note: c => `${evenColours(c).toFixed(1)} even colours` },
   colours: { key: c => colourCount(c), note: c => `${colourCount(c)} colour${colourCount(c) === 1 ? "" : "s"}` },
@@ -1338,7 +1363,13 @@ function fillExploreFilters() {
     sel.replaceChildren(h("option", { value: "" }, first), ...items.filter(([, , n]) => n).map(([k, label, n]) => h("option", { value: k }, `${label} (${n})`)));
     sel.value = items.some(([k, , n]) => k === v && n) ? v : "";
   };
-  fill($("#f-category"), "Every category", CATEGORIES.map(([k, label]) => [k, label, codes.filter(c => categoryOf(c) === k).length]));
+  // the categories under their group headings
+  const sel = $("#f-category"), v = sel.value, n = k => codes.filter(c => categoryOf(c) === k).length;
+  sel.replaceChildren(h("option", { value: "" }, "Every category"), ...CATEGORY_GROUPS.map(([group, items]) => {
+    const shown = items.filter(([k]) => n(k));
+    return shown.length ? h("optgroup", { label: group }, ...shown.map(([k, , long]) => h("option", { value: k }, `${long} (${n(k)})`))) : null;
+  }).filter(Boolean));
+  sel.value = CATEGORIES.some(([k]) => k === v && n(k)) ? v : "";
   fill($("#f-colour"), "Every colour", COLOURS.map(k => [k, `Mostly ${COLOUR_TEXT(k)}`, codes.filter(c => DOMINANT[c] === k).length]));
 }
 function renderGrid() {
@@ -1444,7 +1475,7 @@ async function selectFlag(c) {
     h("div", { class: "detail-head" },
       h("div", null, h("h3", null, name(c)),
         h("ul", { class: "facts" },
-          h("li", null, h("b", null, "Category: "), (CATEGORIES.find(([k]) => k === categoryOf(c)) || [, ""])[1]),
+          h("li", null, h("b", null, "Category: "), CATEGORY_LABEL[categoryOf(c)]),
           colours ? h("li", null, h("b", null, "Colours: "), colours) : null,
           lonely.length ? h("li", null, h("b", null, "Nothing reaches its "), lonely.map(s => ({ top: "top", right: "right", bottom: "bottom", left: "left" })[s]).join(", ") + ` side${lonely.length > 1 ? "s" : ""} at ${opt.threshold}%`) : null),
         DB.flags[c].review ? h("p", { class: "small review-note" }, `To review: ${DB.flags[c].review}.`) : null,
@@ -1593,15 +1624,20 @@ async function drawFillPreview() {
 function init() {
   const sets = $("#sets"), colours = $("#colours");
   const catCount = new Map(), colCount = new Map();
-  sets.replaceChildren(...CATEGORIES.map(([k, label]) => h("label", { class: "set-pill" },
-    h("input", { type: "checkbox", value: k, checked: choice.categories.includes(k) }),
-    label, catCount.set(k, h("span", { class: "muted" })).get(k))));
+  // a row per group: its name (a button that switches the whole group on or off), then its pills
+  sets.replaceChildren(...CATEGORY_GROUPS.map(([group, items], g) => h("div", { class: "set-group", role: "group", "aria-label": group },
+    h("button", { type: "button", class: "set-group-name", "data-group": g, title: `All or none of the ${group.toLowerCase()}` }, group),
+    ...items.map(([k, label, long]) => h("label", { class: "set-pill", title: long },
+      h("input", { type: "checkbox", value: k, checked: choice.categories.includes(k) }),
+      label, catCount.set(k, h("span", { class: "muted" })).get(k))))));
   colours.replaceChildren(...COLOURS.map(k => h("button", { type: "button", class: "colour", "data-colour": k,
     "aria-pressed": "true", title: `Flags mostly ${COLOUR_TEXT(k)}` },
     h("i", { style: `background: rgb(${PAL[k].join(",")})` }), h("b", null, COLOUR_TEXT(k)), colCount.set(k, h("span", { class: "muted" })).get(k))));
   // the counts: each category with the colours chosen, each colour with the categories chosen
   const showCounts = () => {
     $("#sets-all").textContent = choice.categories.length === CATEGORIES.length ? "back to countries and territories" : "all categories";
+    // a pill with no flag (with the colours and options chosen) is dimmed, a group with none hidden
+    for (const [k] of CATEGORIES) catCount.get(k).parentElement.classList.toggle("none", !flagsOf([k], choice.colours).length);
     $("#sets-count").textContent = `${setCodes().length} flags`;
     for (const [k] of CATEGORIES) catCount.get(k).textContent = flagsOf([k], choice.colours).length;
     for (const k of COLOURS) {
@@ -1615,6 +1651,17 @@ function init() {
     }
   };
   const changed = () => { applyChoice(); showCounts(); sets.dispatchEvent(new Event("megaflag:set")); };
+  sets.addEventListener("click", e => {
+    const b = e.target.closest(".set-group-name");
+    if (!b) return;
+    const keys = CATEGORY_GROUPS[+b.dataset.group][1].map(([k]) => k);
+    const all = keys.every(k => choice.categories.includes(k));
+    const list = all ? choice.categories.filter(k => !keys.includes(k)) : [...new Set([...choice.categories, ...keys])];
+    if (!list.length) return;                                  // at least one category
+    choice.categories = CATEGORIES.map(([k]) => k).filter(k => list.includes(k));
+    sets.querySelectorAll("input").forEach(i => { i.checked = choice.categories.includes(i.value); });
+    changed();
+  });
   sets.addEventListener("change", e => {
     const list = [...sets.querySelectorAll("input:checked")].map(b => b.value);
     if (!list.length) { e.target.checked = true; return; }     // at least one category
@@ -1632,7 +1679,7 @@ function init() {
   });
   $("#sets-all").addEventListener("click", () => {
     const all = choice.categories.length === CATEGORIES.length;
-    choice.categories = all ? ["countries", "territories"] : CATEGORIES.map(([k]) => k);
+    choice.categories = all ? [...DEFAULT_CATEGORIES] : CATEGORIES.map(([k]) => k);
     sets.querySelectorAll("input").forEach(b => { b.checked = choice.categories.includes(b.value); });
     changed();
   });
