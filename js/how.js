@@ -10,7 +10,8 @@ const OPP = { top: "bottom", bottom: "top", left: "right", right: "left" };
 const pct = v => Math.round(v * 100) + "%";
 const fileOf = c => DB.flags[c].image || c;
 const byName = (a, b) => name(a).localeCompare(name(b));
-const has = c => DB.flags[c] && setCodes().includes(c);
+// demos 2 and 3 explain the method: they offer every flag, whatever flag sets are chosen
+const EVERY_FLAG = Object.keys(DB.flags).sort(byName);
 
 /** a <select> of flags */
 function flagSelect(codes, value, onchange) {
@@ -53,8 +54,8 @@ function ratio(a) {
 /* ------------------------------------------------------------------ 2. sides */
 function demoSides() {
   const box = $("#demo-sides");
-  const codes = setCodes().filter(c => !DB.flags[c].shaped).sort(byName);
-  let cur = has("kz") ? "kz" : codes[0], depth = 0;
+  const codes = EVERY_FLAG.filter(c => !DB.flags[c].shaped);
+  let cur = codes.includes("kz") ? "kz" : codes[0], depth = 0;
   const view = h("div", { class: "sides-view" });
   const show = () => {
     const P0 = SIDES.map(s => profileOf(cur, s));
@@ -90,7 +91,7 @@ const EXAMPLES = [
 const DEFAULTS = { near: core.SCORE.near, lightness: core.SCORE.lightness, shift: core.SCORE.shift };
 function demoScore() {
   const box = $("#demo-score");
-  const codes = setCodes().sort(byName);
+  const codes = EVERY_FLAG;
   const st = { a: "sc", side: "right", b: "hu", ...DEFAULTS };
   const result = h("div", { class: "score-view" });
   const selA = h("span"), selB = h("span");
@@ -165,6 +166,7 @@ function demoThreshold() {
   const BINS = 40, H = 170, PAD = { l: 44, r: 10, t: 10, b: 26 };
   const cv = h("canvas", { class: "hist", role: "img" });
   const summary = h("p", { class: "small" }), val = h("b");
+  const note = h("p", { class: "small muted axis-note" }, "Pairs of sides by score (square-root scale). Blue: may touch.");
   const input = h("input", { type: "range", min: 50, max: 99, step: 1, value: t, "aria-label": "threshold",
     oninput: e => { t = +e.target.value; draw(); } });
   const use = h("button", { class: "btn small", type: "button", onclick: () => {
@@ -184,6 +186,12 @@ function demoThreshold() {
   const draw = () => {
     collect();
     val.textContent = t + "%";
+    // no flag chosen, or only one: no pair of sides to score
+    cv.hidden = note.hidden = !data.vals.length;
+    if (!data.vals.length) {
+      summary.textContent = data.codes.length ? "Choose more flags: one flag alone has no pair of sides to score." : "Choose some flags first: the histogram shows the scores of the flags chosen.";
+      return;
+    }
     const W = Math.max(280, box.clientWidth), dpr = devicePixelRatio || 1;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
     const ctx = cv.getContext("2d");
@@ -230,8 +238,7 @@ function demoThreshold() {
     if (b) P.showTip(`<b>${pct(b.lo)} to ${pct(b.hi)}</b><br>${b.c.toLocaleString("en-US")} pairs of sides`, ev); else P.hideTip();
   });
   cv.addEventListener("mouseleave", P.hideTip);
-  box.replaceChildren(h("div", { class: "demo-row" }, h("label", { class: "grow" }, "Threshold ", val, input), use), cv,
-    h("p", { class: "small muted axis-note" }, "Pairs of sides by score (square-root scale). Blue: may touch."), summary);
+  box.replaceChildren(h("div", { class: "demo-row" }, h("label", { class: "grow" }, "Threshold ", val, input), use), cv, note, summary);
   draw();
   $("#sets").addEventListener("megaflag:set", () => { data = null; draw(); });
   $("#threshold").addEventListener("change", () => { t = P.opt.threshold; input.value = t; draw(); });
