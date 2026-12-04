@@ -52,9 +52,12 @@ function ratio(a) {
 }
 
 /* ------------------------------------------------------------------ 2. sides */
+// a shaped flag is read as tools/edge_profiles.py draws it: its full height, against the left side;
+// one narrower than 3:2 (Nepal) leaves the right of the tile empty, a wider one fills it
+const narrowShaped = c => DB.flags[c].shaped && DB.flags[c].original_aspect < 1.5;
 function demoSides() {
   const box = $("#demo-sides");
-  const codes = EVERY_FLAG.filter(c => !DB.flags[c].shaped);
+  const codes = EVERY_FLAG;   // shaped flags too: their sides are read at their own proportions
   let cur = codes.includes("kz") ? "kz" : codes[0], depth = 0;
   const view = h("div", { class: "sides-view" });
   const show = () => {
@@ -65,7 +68,7 @@ function demoSides() {
     view.replaceChildren(
       h("div", { class: "sides-grid" },
         h("span"), strip(pick("top"), false), h("span"),
-        strip(pick("left"), true), h("img", { src: P.srcOf(cur), alt: name(cur) }), strip(pick("right"), true),
+        strip(pick("left"), true), h("img", { src: P.srcOf(cur), alt: name(cur), class: narrowShaped(cur) ? "narrow" : null }), strip(pick("right"), true),
         h("span"), strip(pick("bottom"), false), h("span")),
       h("p", { class: "small muted" }, `Colour changes found: ${SIDES.map((s, i) => `${s} ${cuts[i]}`).join(", ")}.`));
   };

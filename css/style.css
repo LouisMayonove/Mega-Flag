@@ -308,6 +308,7 @@ img.turned { transform: rotate(180deg); }
 .hstrip.v { width: 14px; height: 100%; }
 .sides-grid { display: grid; grid-template-columns: 14px 240px 14px; grid-template-rows: 14px 160px 14px; gap: 6px; }
 .sides-grid img { width: 240px; height: 160px; object-fit: fill; }
+.sides-grid img.narrow { object-fit: contain; object-position: left center; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .chip { font: inherit; font-size: .82rem; border: 1px solid var(--border); background: #f8f9fb; border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
