@@ -120,6 +120,7 @@ button.link:hover { text-decoration: underline; }
 #go:hover { transform: translateY(-1px); box-shadow: 0 10px 26px rgba(23, 73, 168, .42), inset 0 1px 0 rgba(255, 255, 255, .25); }
 #go:active { transform: translateY(0); box-shadow: 0 4px 12px rgba(23, 73, 168, .35); }
 #go:focus-visible { outline: 3px solid #9fc2f0; outline-offset: 3px; }
+#go:disabled { background: #8a9bb5; box-shadow: none; transform: none; cursor: default; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { #go, #go:hover { transition: none; transform: none; } }
 /* size and flags: always in view under the button */
 .essentials { display: flex; flex-wrap: wrap; gap: 14px 34px; align-items: flex-start; justify-content: center; margin: 22px auto 0; max-width: 1000px;
@@ -131,6 +132,7 @@ button.link:hover { text-decoration: underline; }
 .ess-flags { flex: 1 1 420px; display: flex; flex-direction: column; gap: 8px; }
 .ess-head { display: flex; align-items: baseline; gap: 8px; }
 .ess-head .muted { font-size: .85rem; }
+.ess-head #sets-none { margin-left: 0; }
 .btn.stop { font-weight: 600; }
 .settings-box { margin-top: 10px; }
 .settings-box summary { cursor: pointer; text-align: center; color: var(--text-2); font-size: .95rem; list-style: none; padding: 6px; }

@@ -570,8 +570,11 @@ function pinned() {
 }
 /** the big button says what it will do */
 function updateGo() {
-  const n = pinned().length;
-  $("#go-label").textContent = n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
+  const n = pinned().length, empty = !setCodes().length;
+  // no category chosen (or none with the colours chosen): nothing to make a mega flag with
+  $("#go").disabled = empty;
+  $("#go-label").textContent = empty ? "Choose some flags first"
+    : n ? `Make a mega flag around your ${n} pinned flag${n > 1 ? "s" : ""}` : "Make a mega flag";
   $("#unpin").hidden = !show.hand.size;
   // another search on top of this one, while a bigger mega flag may exist
   $("#more").hidden = !(run && run.ties && run.ties.length && !run.edited && !run.complete && !run.pool && run.score < show.base.length * show.base[0].length);
@@ -600,6 +603,7 @@ function setStatus(html) { $("#status").innerHTML = html; }
 
 /** keep: search again with the same settings and keep the bigger of the two results */
 async function make({ keep = false, noUndo = false } = {}) {
+  if (!setCodes().length) return;                               // no flag chosen
   if (run && run.pool) run.pool.stop();
   const prev = keep && run && run.ties && run.ties.length ? run : null;
   if (run && show.base && !intro.on && !noUndo) pushUndo();
@@ -1711,14 +1715,13 @@ function init() {
     }
   };
   const changed = () => {
-    applyChoice(); showCounts(); sets.dispatchEvent(new Event("megaflag:set")); };
+    applyChoice(); showCounts(); updateGo(); sets.dispatchEvent(new Event("megaflag:set")); };
   sets.addEventListener("click", e => {
     const b = e.target.closest(".set-group-name");
     if (!b) return;
     const keys = CATEGORY_GROUPS[+b.dataset.group][1].map(([k]) => k);
     const all = keys.every(k => choice.categories.includes(k));
     const list = all ? choice.categories.filter(k => !keys.includes(k)) : [...new Set([...choice.categories, ...keys])];
-    if (!list.length) return;                                  // at least one category
     choice.categories = CATEGORIES.map(([k]) => k).filter(k => list.includes(k));
     changed();
   });
@@ -1726,7 +1729,6 @@ function init() {
   sets.addEventListener("change", e => {
     const i = e.target, keys = i.dataset.keys ? i.dataset.keys.split(" ") : [i.value];
     const list = i.checked ? [...new Set([...choice.categories, ...keys])] : choice.categories.filter(k => !keys.includes(k));
-    if (!list.length) { syncSets(); return; }                  // at least one category
     choice.categories = CATEGORIES.map(([k]) => k).filter(k => list.includes(k));
     changed();
   });
@@ -1742,9 +1744,10 @@ function init() {
   $("#sets-all").addEventListener("click", () => {
     const all = choice.categories.length === CATEGORIES.length;
     choice.categories = all ? [...DEFAULT_CATEGORIES] : CATEGORIES.map(([k]) => k);
-
     changed();
   });
+  // none: start from an empty choice and pick the sets wanted
+  $("#sets-none").addEventListener("click", () => { choice.categories = []; changed(); });
   $("#colours-all").addEventListener("click", () => { choice.colours = [...COLOURS]; changed(); });
   $("#whole").addEventListener("change", e => { choice.whole = e.target.checked; changed(); });
   $("#emoji").addEventListener("change", e => { choice.emoji = e.target.checked; changed(); showEmoji(); });
