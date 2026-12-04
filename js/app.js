@@ -452,7 +452,7 @@ function runPool(nWorkers, cfg, adj, starts, hooks) {
 }
 
 /* ------------------------------------------------------------------ the intro */
-// Before the first mega flag: every flag of the set on 5 rows, in the order of their average
+// Before the first mega flag: every flag of the set on 5 rows, in a 5 × 5 window, in the order of their average
 // colour, sliding from left to right until a mega flag is made.
 const intro = { on: false, raf: 0, cv: null, order: [], colour: new Map() };
 /** a flag's average colour, from its small grid of palette colours: [r, g, b] */
@@ -512,9 +512,11 @@ function startIntro() {
   }
 }
 function drawIntro(secs) {
-  const ROWS = 5, stage = $("#stage"), cv = intro.cv, order = intro.order, now = performance.now();
-  const W = Math.max(stage.clientWidth, 260), maxH = Math.max(220, innerHeight * 0.62);
-  const tw = Math.max(30, Math.min(150, Math.floor(maxH / ROWS * 1.5))), th = Math.round(tw * 2 / 3), H = ROWS * th;
+  // a window of 5 × 5 flags, the size a 5 × 5 mega flag is drawn at, the strip sliding through it
+  const ROWS = 5, COLS = 5, stage = $("#stage"), cv = intro.cv, order = intro.order, now = performance.now();
+  const avail = Math.max(stage.clientWidth, 260), maxH = Math.max(220, innerHeight * 0.62);
+  const tw = Math.max(30, Math.min(160, Math.floor(avail / COLS), Math.floor(maxH / ROWS * 1.5)));
+  const th = Math.round(tw * 2 / 3), W = COLS * tw, H = ROWS * th;
   const dpr = devicePixelRatio || 1;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
