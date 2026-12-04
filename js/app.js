@@ -525,17 +525,18 @@ function drawIntro(secs) {
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = GAP; ctx.fillRect(0, 0, W, H);
-  // column j holds flags 5j to 5j+4. The first (blue) column starts at the right edge and the
-  // strip moves right, each next column following in from the left; the strip loops
-  const cols = Math.ceil(order.length / ROWS), total = cols * tw;
-  const shift = (W + secs * tw * 0.45) % total;
-  for (let j = 0; j < cols; j++) {
-    let x = ((shift - (j + 1) * tw) % total + total) % total;
-    if (x > W) x -= total;
-    if (x + tw < 0 || x > W) continue;
+  // column j holds flags 5j to 5j+4, counted round the list: the first flag comes right after
+  // the last, with no gap. The first (blue) column starts at the right edge and the strip moves
+  // right, each next column following in from the left
+  const n = order.length;
+  if (!n) return;
+  const moved = secs * tw * 0.45;
+  const jFrom = Math.floor(moved / tw) - 1, jTo = Math.floor((moved + W) / tw) + 1;
+  for (let j = jFrom; j <= jTo; j++) {
+    const x = W + moved - (j + 1) * tw;
+    if (x + tw <= 0 || x >= W) continue;
     for (let i = 0; i < ROWS; i++) {
-      const c = order[j * ROWS + i];
-      if (!c) continue;
+      const c = order[((j * ROWS + i) % n + n) % n];
       const at = imgAt.get(fileOf(c)), fade = intro.still || at === undefined ? 1 : Math.min(1, (now - at) / 350);
       if (!imgReady.get(fileOf(c)) || fade < 1) { ctx.fillStyle = `rgb(${intro.colour.get(c).join(",")})`; ctx.fillRect(x, i * th, tw, th); }
       if (imgReady.get(fileOf(c))) { ctx.globalAlpha = fade; drawFitted(ctx, c, x, i * th, tw, th); ctx.globalAlpha = 1; }
