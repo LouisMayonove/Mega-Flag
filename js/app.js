@@ -250,11 +250,13 @@ const emojiText = grid => grid.map(row => row.map(emojiOf).join("")).join("\n");
 const flagsOf = (categories, colours, whole = choice.whole, emoji = choice.emoji) =>
   oncePerFlag(ALL_CODES.filter(c => categories.includes(categoryOf(c)) && colours.includes(DOMINANT[c])
     && !(whole && DB.flags[c].shaped) && !(emoji && !EMOJI_SET.has(c))));
-/** use the flags of the categories and colours chosen: registered as the flag set "a+b|red+blue" */
+/** use the flags of the categories and colours chosen: registered as the flag set "choice:a+b|red+blue".
+ *  The prefix keeps it apart from the sets of data/db.js: one category alone ("pride", "signals",
+ *  "orgs", "historical") has the name of one of those, which holds other flags */
 function applyChoice() {
   const cats = CATEGORIES.map(([k]) => k).filter(k => choice.categories.includes(k));
   const cols = COLOURS.filter(k => choice.colours.includes(k));
-  const key = cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "") + (choice.whole ? "|whole" : "") + (choice.emoji ? "|emoji" : "");
+  const key = "choice:" + cats.join("+") + (cols.length < COLOURS.length ? "|" + cols.join("+") : "") + (choice.whole ? "|whole" : "") + (choice.emoji ? "|emoji" : "");
   if (!DB.sets[key]) DB.sets[key] = flagsOf(cats, cols);
   opt.set = key;
 }
